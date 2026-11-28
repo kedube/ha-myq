@@ -256,6 +256,9 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
             "incomplete": 1,
             "overfull": 1,
             "other_address": 7,
+            "datagrams": 55,
+            "other_address_setup": 4,
+            "unknown_address": 6,
         }
         camera.sessions[0].media = type("Media", (), media)
         camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
@@ -272,12 +275,15 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         "keyframes": 1,
         "unplayable_keyframes": 0,
         "media_path": "relay",
+        "camera_datagrams": 55,
         "camera_packets": 40,
         "lost_packets": 3,
         "unreadable_packets": 2,
         "incomplete_packets": 1,
         "overfull_packets": 1,
         "other_address_datagrams": 7,
+        "other_address_setup": 4,
+        "unknown_address_datagrams": 6,
     }
     # The next session counts from its own start, and closes when nobody is watching.
     served._retry_at = 0
@@ -454,6 +460,68 @@ async def test_playable_session_is_not_ended_by_the_keyframe_deadline(source, mo
     assert not camera.sessions[0].closed and served.last_error is None
 
 
+async def test_session_that_sends_no_video_is_replaced_while_its_reader_waits(source, monkeypatch):
+    """A camera's first session sometimes gets no video at all, and the next one does."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
+    async with http.get(await served.url()) as response:
+        await until(lambda: len(camera.sessions) == 2)
+        assert camera.sessions[0].closed and camera.released == [camera.sessions[0]]
+        assert served.readers == 1
+        camera.send(record(SPS, PPS, IDR))
+        assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
+    status = served.status()
+    assert status["session_ends"] == {"The camera sent no video": 1}
+    assert status["last_session"]["ended"] == "The camera sent no video"
+    # Not reported as a stop, and players are not held off.
+    assert camera.stopped == [] and served.last_error is None
+
+
+async def test_a_replacement_that_sends_no_video_either_is_not_replaced_again(source, monkeypatch):
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
+    monkeypatch.setattr(tend_source, "KEYFRAME_SECONDS", 0.2)
+    url = await served.url()
+    async with http.get(url) as response:
+        async with asyncio.timeout(2):
+            assert await response.content.read() == b""
+    assert len(camera.sessions) == 2
+    assert served.status()["session_ends"] == {
+        "The camera sent no video": 1,
+        "The camera sent no playable keyframe": 1,
+    }
+    assert camera.stopped == ["The camera sent no playable keyframe"]
+    # A later session may be replaced again.
+    served._retry_at = 0
+    async with http.get(url):
+        await until(lambda: len(camera.sessions) == 4)
+
+
+async def test_a_replacement_that_cannot_start_ends_the_waiting_reader(source, monkeypatch):
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
+    async with http.get(await served.url()) as response:
+        await until(lambda: len(camera.sessions) == 1)
+        camera.error = CannotConnect("Tend legacy video failed or timed out")
+        async with asyncio.timeout(2):
+            assert await response.content.read() == b""
+    assert served.last_error == "Tend legacy video failed or timed out"
+    assert served.session is None and served.readers == 0
+
+
+async def test_stop_ends_a_replacement_in_flight(source, monkeypatch):
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
+    async with http.get(await served.url()) as response:
+        await until(lambda: len(camera.sessions) == 1)
+        camera.gate = asyncio.Event()  # The replacement waits on the camera.
+        await until(lambda: camera.sessions[0].closed)
+        await served.stop()
+        async with asyncio.timeout(2):
+            assert await response.content.read() == b""
+    assert len(camera.sessions) == 1 and served.session is None
+
+
 def test_every_parameter_set_in_use_leads_each_keyframe():
     """A camera may use several picture parameter sets; a slice names the one it needs."""
     served = TendSource(None, None)
@@ -612,12 +680,15 @@ async def test_status_reports_counts_and_no_addresses(source):
         "audio_dropped": 0,
         "audio_started_after": None,
         "media_path": None,
+        "camera_datagrams": None,
         "camera_packets": None,
         "lost_packets": None,
         "unreadable_packets": None,
         "incomplete_packets": None,
         "overfull_packets": None,
         "other_address_datagrams": None,
+        "other_address_setup": None,
+        "unknown_address_datagrams": None,
         "transport": None,
         "last_error": None,
     }

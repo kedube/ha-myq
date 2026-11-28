@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics count the video pieces that came at all
+  (`camera_datagrams`), the camera's connection checks left unanswered because
+  they came from another of its addresses (`other_address_setup`), and
+  datagrams from addresses never given for the camera
+  (`unknown_address_datagrams`). A session that gets no video shows which of
+  these happened.
+
+### Fixed
+
+- A TC camera's first live video session sometimes got no video and the
+  picture took about 40 seconds to appear. A session that brings no video at
+  all within 8 seconds is now replaced at once with a new one, while the player
+  keeps waiting. It shows in `session_ends` as `The camera sent no video`.
+
 ## [0.25] - 2026-11-28
 
 ### Added

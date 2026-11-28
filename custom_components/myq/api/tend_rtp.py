@@ -209,6 +209,12 @@ class TendRtp:
         self.incomplete = 0
         self.overfull = 0
         self.other_address = 0
+        # Media datagrams taken once the port was confirmed, before any are joined;
+        # the camera's setup packets left unanswered as another address sent them; and
+        # datagrams from an address neither the relay nor announced by it.
+        self.datagrams = 0
+        self.other_address_setup = 0
+        self.unknown_address = 0
         # Sending (talkback): RTP sequence, the first send's time, the datagram message id.
         self._send_sequence = secrets.randbits(16)
         self._send_started: float | None = None
@@ -346,10 +352,13 @@ class TendRtp:
                 pass
 
     def _receive(self, port: _Port, data: bytes, remote: _PEER) -> None:
-        if self._ended.is_set() or remote[0] not in self._allowed:
+        if self._ended.is_set():
+            return
+        if remote[0] not in self._allowed:
+            self.unknown_address += 1
             return
         setup = data[:4] == _MAGIC and len(data) >= 20
-        if port.ready and not self._takes(port, remote, setup):
+        if port.ready and not self._takes(port, remote, data[7] if setup else None):
             return
         if setup:
             self._setup(port, data, remote)
@@ -360,23 +369,27 @@ class TendRtp:
         elif port.index:
             self._rtcp(data)
         else:
+            self.datagrams += 1
             self._fragment(data)
 
-    def _takes(self, port: _Port, remote: _PEER, setup: bool) -> bool:
+    def _takes(self, port: _Port, remote: _PEER, setup: int | None) -> bool:
         """Whether a confirmed port takes this datagram: it keeps to the camera's address.
 
-        The camera may reach this host more than one way: from its own network, from
-        its public address, through the relay. Media from two of them at once would be
-        joined into each other's packets, so the media port takes the address that
-        confirmed it, and only follows another once that one has gone quiet. Setup
-        is answered only on the confirmed way, so the camera has no other one to use.
-        Reports on the control port are read from any of them, as before.
+        ``setup`` is a setup packet's kind, None for media and reports. The camera may
+        reach this host more than one way: from its own network, from its public
+        address, through the relay. Media from two of them at once would be joined
+        into each other's packets, so the media port takes the address that confirmed
+        it, and only follows another once that one has gone quiet. Setup is answered
+        only on the confirmed way, so the camera has no other one to use. Reports on
+        the control port are read from any of them, as before.
         """
         if port.peer is None or remote[0] == port.peer[0]:
-            if not setup and not port.index:
+            if setup is None and not port.index:
                 port.heard_at = time.monotonic()
             return True
-        if setup:
+        if setup is not None:
+            if setup != 2:  # The relay repeats its answer, once per registration sent.
+                self.other_address_setup += 1
             return False
         if port.index:
             return True

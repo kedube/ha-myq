@@ -195,7 +195,11 @@ the load on the Home Assistant host is small.
   `incomplete_packets` were missing pieces, and `overfull_packets` had pieces of
   another packet joined in. Once the camera confirms the way its video comes,
   only that address is used; `other_address_datagrams` counts the video pieces
-  another of the camera's addresses sent meanwhile, which are left out.
+  another of the camera's addresses sent meanwhile, which are left out, and
+  `other_address_setup` the camera's connection checks from another address,
+  which go unanswered. `camera_datagrams` counts the video pieces that came at
+  all, and `unknown_address_datagrams` those from an address never given for
+  the camera, which are dropped.
   `unplayable_keyframes` counts keyframes that came before the picture's
   settings (its parameter sets), so no player could start from them. These are
   the diagnostics file's, not attributes of the camera entity.
@@ -207,6 +211,10 @@ the load on the Home Assistant host is small.
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.
+- A camera session that brings no video at all within 8 seconds is replaced
+  with a new one straight away, while the player keeps waiting. If the new one
+  brings none either, it ends as below. `session_ends` counts these as
+  `The camera sent no video`.
 - If the camera can't be reached, or a session ends by itself, Home Assistant's
   player shows an error and may retry. The integration waits 15 seconds before
   the next camera session, writes each reason to the log once with the camera's

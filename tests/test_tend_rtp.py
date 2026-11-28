@@ -213,6 +213,7 @@ def test_only_the_relay_and_announced_camera_addresses_are_heard():
     receiver._receive(media, setup(5, b"\x01"), stranger)
     receiver._receive(media, fragment(1, 0, rtp(envelope(IDR))), CAMERA)  # Not yet announced.
     assert media.peer is None and not media.ready and receiver._parts == []
+    assert receiver.unknown_address == 3
     receiver._receive(media, candidates(CAMERA), (RELAY[0], 6000))  # Any relay port.
     assert media.peer == CAMERA
     # Announced, but the camera has not confirmed the port: still nothing is taken.
@@ -224,6 +225,8 @@ def test_only_the_relay_and_announced_camera_addresses_are_heard():
     receiver._receive(media, fragment(3, 0, rtp(envelope(IDR))), CAMERA)
     receiver._receive(media, fragment(4, 0, b"next-one"), CAMERA)
     assert records == [IDR]
+    # Only datagrams on the confirmed port are counted as having come.
+    assert (receiver.datagrams, receiver.unknown_address) == (2, 3)
 
 
 def test_camera_may_answer_from_another_port_and_handshake_replies_follow_it():
@@ -294,6 +297,9 @@ def test_a_confirmed_port_keeps_to_the_address_that_confirmed_it(monkeypatch):
     receiver._receive(media, setup(3, b"\x01\x00"), PUBLIC)
     receiver._receive(media, setup(4, b"\x01"), PUBLIC)
     assert len(sent(media)) == before and media.peer == CAMERA
+    # The relay's repeated answer is expected, and not counted with them.
+    receiver._receive(media, candidates(CAMERA, PUBLIC), RELAY)
+    assert receiver.other_address_setup == 2
     # Reports are read on the control port from any announced address, as before.
     sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
     receiver._receive(control, sender_report, PUBLIC)

@@ -47,6 +47,11 @@ WRITE_TIMEOUT = 30
 # A session that has given its readers no keyframe after this long is ended and says
 # why. Shorter than the 30 seconds Home Assistant's stream worker waits for data.
 KEYFRAME_SECONDS = 25
+# A session that has sent no video at all after this long is replaced at once while
+# its readers wait on, once in a row (_replace): a camera's first session sometimes
+# gets none, and the next one does.
+FIRST_VIDEO_SECONDS = 8
+NO_VIDEO = "The camera sent no video"
 # Chunks one reader may fall behind before it restarts at a keyframe: about 15 seconds
 # of pictures (20 a second) and sound (50 a second).
 MAX_PENDING = 1024
@@ -94,6 +99,8 @@ def _media_counts(media: Any) -> dict[str, Any]:
     """A session's route and packet counts; None for those its media does not keep."""
     return {
         "media_path": getattr(media, "path", None),
+        # Video datagrams that came once the camera confirmed the way, before joining.
+        "camera_datagrams": getattr(media, "datagrams", None),
         "camera_packets": getattr(media, "packets", None),
         # Packets the camera numbered that never arrived (UDP only).
         "lost_packets": getattr(media, "lost", None),
@@ -104,6 +111,10 @@ def _media_counts(media: Any) -> dict[str, Any]:
         "overfull_packets": getattr(media, "overfull", None),
         # Video datagrams set aside as another of the camera's addresses sent them.
         "other_address_datagrams": getattr(media, "other_address", None),
+        # The camera's setup packets from another address, left unanswered once the
+        # way was confirmed; and datagrams from addresses never announced for it.
+        "other_address_setup": getattr(media, "other_address_setup", None),
+        "unknown_address_datagrams": getattr(media, "unknown_address", None),
     }
 
 
@@ -195,6 +206,9 @@ class TendSource:
         self._shutdown: asyncio.Task | None = None
         self._closed = False
         self._retry_at = 0.0
+        # Set by the session's first record; whether the open session replaced one.
+        self._video_came = asyncio.Event()
+        self._replaced = False
         # Diagnostics: counts and the integration's own error text only.
         self.sessions = 0
         self.records = 0
@@ -341,6 +355,7 @@ class TendSource:
             async with self._session_lock:
                 # A new session's stream: its continuity counters and audio.
                 self._mux, self._audio, self.audio_started_after = TsMuxer(), LiveAudio(), None
+                self._video_came.clear()
                 self._video_pts, self._picture_sliced = None, False
                 try:
                     async with asyncio.timeout(START_TIMEOUT):
@@ -442,6 +457,7 @@ class TendSource:
         still on its way; until it arrives, each record brings the silence since the
         last one.
         """
+        self._video_came.set()
         units = nal_units(record)
         if not units:
             self.unframed += 1
@@ -502,21 +518,40 @@ class TendSource:
                 self.readers_with_audio += audio
 
     async def _watch_session(self, session: VideoSession) -> None:
-        """End every reader when the camera session ends, or never becomes playable."""
+        """End every reader when the camera session ends, or never becomes playable.
+
+        A session that sends no video at all is first replaced, unless it is itself a
+        replacement (_replace).
+        """
         before = self.keyframes
+        replaceable, self._replaced = not self._replaced, False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + KEYFRAME_SECONDS
         ended = asyncio.ensure_future(session.wait_closed())
         message = None
         try:
-            while not ended.done():
+            if replaceable:
+                came = asyncio.ensure_future(self._video_came.wait())
+                try:
+                    await asyncio.wait(
+                        {ended, came},
+                        timeout=FIRST_VIDEO_SECONDS,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    came.cancel()
+                if not ended.done() and self._readers and not self._video_came.is_set():
+                    message = NO_VIDEO
+            while message is None and not ended.done():
                 if self.keyframes != before:
                     await asyncio.wait({ended})
                     break
-                await asyncio.wait({ended}, timeout=KEYFRAME_SECONDS)
+                await asyncio.wait({ended}, timeout=max(0.0, deadline - loop.time()))
+                deadline = loop.time() + KEYFRAME_SECONDS
                 if not ended.done() and self._readers and self.keyframes == before:
                     # Packets may be arriving, yet nothing a player could start from:
                     # without this the readers would wait on an open, silent stream.
                     message = "The camera sent no playable keyframe"
-                    break
             if message is None:
                 try:
                     ended.result()
@@ -526,7 +561,9 @@ class TendSource:
         finally:
             if not ended.done():
                 ended.cancel()
-        if self._session is session and not self._closed:
+        if message == NO_VIDEO:
+            await self._replace(session)
+        elif self._session is session and not self._closed:
             # Players reconnect at once; the pause keeps a session that keeps ending
             # (a camera going offline, a second login elsewhere) from re-logging in
             # every second.
@@ -536,6 +573,29 @@ class TendSource:
             async with self._session_lock:
                 if self._session is session:
                     await self._close_session(message, watcher=True)
+
+    async def _replace(self, session: VideoSession) -> None:
+        """Swap a session that sent no video for a new one, while its readers wait on.
+
+        They have been sent nothing yet, as a reader's stream begins at a keyframe, so
+        the new session is simply where their stream comes from. The new start is in
+        place before the old session closes: a player arriving meanwhile joins it.
+        """
+        async with self._session_lock:
+            if self._session is not session or self._closed:
+                return
+            _LOGGER.debug("Camera session replaced: %s", NO_VIDEO)
+            self._replaced = True
+            start = self._start = asyncio.ensure_future(self._begin())
+            start.add_done_callback(self._replacement_done)
+            await self._close_session(NO_VIDEO, watcher=True, keep_readers=True)
+
+    def _replacement_done(self, start: asyncio.Future[None]) -> None:
+        """A replacement that could not start ends the readers left waiting for it."""
+        if start.cancelled() or start.exception() is not None:
+            self._replaced = False
+            for reader in self._readers:
+                reader.end()
 
     def _session_ended(self, session: VideoSession, ended: str) -> None:
         """Keep an ending session's counts for diagnostics, and count how it ended."""
@@ -551,16 +611,20 @@ class TendSource:
         if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:
             self.session_ends[ended] = self.session_ends.get(ended, 0) + 1
 
-    async def _close_session(self, ended: str, *, watcher: bool = False) -> None:
+    async def _close_session(
+        self, ended: str, *, watcher: bool = False, keep_readers: bool = False
+    ) -> None:
         session, self._session = self._session, None
         watch, self._watch = self._watch, None
         self._sps, self._pps = {}, {}
         if self._idle is not None:
             self._idle.cancel()
             self._idle = None
-        # However a session ends, its readers end with it.
-        for reader in self._readers:
-            reader.end()
+        # However a session ends, its readers end with it, unless they wait for the
+        # one replacing it.
+        if not keep_readers:
+            for reader in self._readers:
+                reader.end()
         if session is None:
             return
         self._session_ended(session, ended)

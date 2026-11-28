@@ -178,7 +178,10 @@ Live video takes one of two paths in `camera.py`:
   20 ms Opus silence until the camera's sound continues its timeline. go2rtc and
   the stream worker both read the stream. The source owns the
   camera session, shares it among readers, and closes it 15 seconds after the
-  last one leaves. A live view's session also holds the camera's audio
+  last one leaves. A session that delivers no record within
+  `FIRST_VIDEO_SECONDS` is closed and a new one started while its readers stay
+  subscribed, once in a row; they have been sent nothing yet, as a reader's
+  stream begins at a keyframe. A live view's session also holds the camera's audio
   connection, which the speaker's talkback shares.
 - **WebRTC cameras** (`MyQCamera`) answer Home Assistant's WebRTC offers
   themselves: `LiveSession` opens the KVS session with an aiortc peer and relays
