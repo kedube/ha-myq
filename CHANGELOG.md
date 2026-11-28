@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics count how its camera sessions ended
+  (`session_ends`), and keep the latest one's route, packet counts and length
+  after it ends (`last_session`). Before, those numbers were only there while a
+  session was open.
+
 ## [0.23] - 2026-11-28
 
 ### Added

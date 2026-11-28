@@ -51,6 +51,7 @@ KEYFRAME_SECONDS = 25
 # of pictures (20 a second) and sound (50 a second).
 MAX_PENDING = 1024
 MAX_PENDING_BYTES = 16 * 1024 * 1024  # The same limit by size: records vary widely.
+MAX_END_REASONS = 16  # Distinct ways a session ended, counted for diagnostics.
 _START = b"\x00\x00\x00\x01"
 _NEXT = b"\x00\x00\x01"
 
@@ -190,6 +191,11 @@ class TendSource:
         self.last_error: str | None = None
         # How the latest session reached the camera (modes tried, flags), set by its owner.
         self.last_transport: dict[str, Any] | None = None
+        # How sessions ended, by reason, and what the latest one to end had received:
+        # a session's own counts go with its media.
+        self.session_ends: dict[str, int] = {}
+        self.last_session: dict[str, Any] | None = None
+        self._counts_at_open = (0, 0)  # Records and keyframes as the session opened.
 
     @property
     def session(self) -> Any:
@@ -209,6 +215,9 @@ class TendSource:
             "starting": self._start is not None,
             "readers": len(self._readers),
             "sessions_started": self.sessions,
+            # "idle", "stopped", or why the session ended by itself.
+            "session_ends": dict(self.session_ends),
+            "last_session": self.last_session,
             "records": self.records,
             # Records that were not H.264 with start codes, so could not be served.
             "unframed_records": self.unframed,
@@ -339,6 +348,7 @@ class TendSource:
                 self.last_error = None
                 self._session = session
                 self._opened = time.monotonic()
+                self._counts_at_open = (self.records, self.keyframes)
                 self._watch = asyncio.create_task(self._watch_session(session))
                 if not self._readers:
                     # Whoever asked has left; keep it for their retry, briefly.
@@ -369,7 +379,7 @@ class TendSource:
     async def _close_if_idle(self) -> None:
         async with self._session_lock:
             if not self._readers:
-                await self._close_session()
+                await self._close_session("idle")
 
     def _clock(self) -> int:
         """The stream's 90 kHz clock, from one second, so no time is ever negative.
@@ -507,9 +517,26 @@ class TendSource:
                 self._on_stopped(message)
             async with self._session_lock:
                 if self._session is session:
-                    await self._close_session(watcher=True)
+                    await self._close_session(message, watcher=True)
 
-    async def _close_session(self, *, watcher: bool = False) -> None:
+    def _session_ended(self, session: VideoSession, ended: str) -> None:
+        """Keep an ending session's counts for diagnostics, and count how it ended."""
+        media = getattr(session, "media", None)
+        records, keyframes = self._counts_at_open
+        self.last_session = {
+            "ended": ended,
+            "seconds": round(max(0.0, time.monotonic() - self._opened), 1),
+            "records": self.records - records,
+            "keyframes": self.keyframes - keyframes,
+            "media_path": getattr(media, "path", None),
+            "camera_packets": getattr(media, "packets", None),
+            "lost_packets": getattr(media, "lost", None),
+            "unreadable_packets": getattr(media, "unreadable", None),
+        }
+        if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:
+            self.session_ends[ended] = self.session_ends.get(ended, 0) + 1
+
+    async def _close_session(self, ended: str, *, watcher: bool = False) -> None:
         session, self._session = self._session, None
         watch, self._watch = self._watch, None
         self._sps, self._pps = {}, {}
@@ -521,6 +548,7 @@ class TendSource:
             reader.end()
         if session is None:
             return
+        self._session_ended(session, ended)
         if watch is not None and not watcher:
             watch.cancel()
             await asyncio.gather(watch, return_exceptions=True)
@@ -543,7 +571,7 @@ class TendSource:
             start.cancel()
             await asyncio.gather(start, return_exceptions=True)
         async with self._session_lock:
-            await self._close_session()
+            await self._close_session("stopped")
 
     async def close(self) -> None:
         """Stop for good; completes even when the caller is cancelled."""

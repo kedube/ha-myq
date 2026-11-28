@@ -236,6 +236,57 @@ async def test_camera_session_ending_closes_every_reader_and_pauses_restarts(sou
     assert len(camera.sessions) == 1
 
 
+async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(source, monkeypatch):
+    """A session's packet counts go with its media, so they are kept as it ends: a
+    camera that keeps failing is otherwise seldom caught with a session open."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "IDLE_SECONDS", 0.05)
+    url = await served.url()
+    async with http.get(url) as response:
+        camera.send(record(SPS, PPS, IDR))
+        camera.send(record(SLICE))
+        await read(response, PACKET_SIZE)
+        media = {"path": "relay", "packets": 40, "lost": 3, "unreadable": 2}
+        camera.sessions[0].media = type("Media", (), media)
+        camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
+        async with asyncio.timeout(2):
+            await response.content.read()
+    await until(lambda: camera.released == camera.sessions)
+    status = served.status()
+    assert status["media_path"] is None and status["camera_packets"] is None
+    last = dict(status["last_session"])
+    assert last.pop("seconds") >= 0
+    assert last == {
+        "ended": "Tend camera stopped sending video",
+        "records": 2,
+        "keyframes": 1,
+        "media_path": "relay",
+        "camera_packets": 40,
+        "lost_packets": 3,
+        "unreadable_packets": 2,
+    }
+    # The next session counts from its own start, and closes when nobody is watching.
+    served._retry_at = 0
+    async with http.get(url):
+        await until(lambda: served.readers == 1)
+    await until(lambda: len(camera.released) == 2)
+    status = served.status()
+    assert status["session_ends"] == {"Tend camera stopped sending video": 1, "idle": 1}
+    assert status["last_session"]["ended"] == "idle"
+    assert (status["last_session"]["records"], status["last_session"]["keyframes"]) == (0, 0)
+    assert status["last_session"]["media_path"] is None
+
+
+async def test_ways_a_session_ended_are_counted_up_to_a_limit(source):
+    served, _, _ = source
+    for number in range(tend_source.MAX_END_REASONS + 4):
+        served._session_ended(FakeSession(), f"reason {number}")
+    served._session_ended(FakeSession(), "reason 0")
+    assert len(served.session_ends) == tend_source.MAX_END_REASONS
+    assert served.session_ends["reason 0"] == 2
+    assert served.last_session["ended"] == "reason 0"
+
+
 async def test_stop_ends_video_but_keeps_the_address_and_close_removes_it(source):
     served, camera, http = source
     url = await served.url()
@@ -247,6 +298,7 @@ async def test_stop_ends_video_but_keeps_the_address_and_close_removes_it(source
             await response.content.read()
     assert camera.sessions[0].closed and camera.released == camera.sessions
     assert camera.stopped == []  # Stopped when asked: not reported as a failure.
+    assert served.status()["session_ends"] == {"stopped": 1}
     async with http.get(url):
         await until(lambda: len(camera.sessions) == 2)
     async with http.get(url.replace(".ts", ".other")) as response:
@@ -533,6 +585,8 @@ async def test_status_reports_counts_and_no_addresses(source):
         "starting": False,
         "readers": 0,
         "sessions_started": 0,
+        "session_ends": {},
+        "last_session": None,
         "records": 0,
         "unframed_records": 0,
         "keyframes": 0,
