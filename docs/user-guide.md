@@ -191,13 +191,19 @@ the load on the Home Assistant host is small.
   `transport.modes_tried` lists the video modes tried, in order: 9 or 8 straight
   to the camera, 10 or 11 through the relay, 0 the TLS channel.
   `camera_packets`, `lost_packets` and `unreadable_packets` count the video
-  packets received, missing and damaged on the way. These are the diagnostics
-  file's, not attributes of the camera entity.
+  packets received, missing and damaged on the way. Of the damaged ones,
+  `incomplete_packets` were missing pieces, and `overfull_packets` had pieces of
+  another packet joined in. Once the camera confirms the way its video comes,
+  only that address is used; `other_address_datagrams` counts the video pieces
+  another of the camera's addresses sent meanwhile, which are left out.
+  `unplayable_keyframes` counts keyframes that came before the picture's
+  settings (its parameter sets), so no player could start from them. These are
+  the diagnostics file's, not attributes of the camera entity.
 - `session_ends` counts how camera sessions ended: `idle` (nobody was
   watching), `stopped` (turned off or stopped by Home Assistant), or the reason a
   session ended by itself. `last_session` keeps the latest one's route, packet
-  counts, length in seconds, and how many video records and keyframes it served,
-  after the session is gone.
+  counts, length in seconds, and how many video records and keyframes it served
+  or could not, after the session is gone.
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.

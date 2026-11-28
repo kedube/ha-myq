@@ -137,6 +137,8 @@ async def test_keyframe_without_known_parameter_sets_is_not_a_start(source):
         assert served.keyframes == 0
         camera.send(record(PPS, IDR))
         assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
+    # Diagnostics count the ones no player could start from.
+    assert served.status()["unplayable_keyframes"] == 2 and served.keyframes == 1
 
 
 async def test_readers_share_one_session_and_each_starts_at_a_keyframe(source):
@@ -246,7 +248,15 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         camera.send(record(SPS, PPS, IDR))
         camera.send(record(SLICE))
         await read(response, PACKET_SIZE)
-        media = {"path": "relay", "packets": 40, "lost": 3, "unreadable": 2}
+        media = {
+            "path": "relay",
+            "packets": 40,
+            "lost": 3,
+            "unreadable": 2,
+            "incomplete": 1,
+            "overfull": 1,
+            "other_address": 7,
+        }
         camera.sessions[0].media = type("Media", (), media)
         camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
         async with asyncio.timeout(2):
@@ -260,10 +270,14 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         "ended": "Tend camera stopped sending video",
         "records": 2,
         "keyframes": 1,
+        "unplayable_keyframes": 0,
         "media_path": "relay",
         "camera_packets": 40,
         "lost_packets": 3,
         "unreadable_packets": 2,
+        "incomplete_packets": 1,
+        "overfull_packets": 1,
+        "other_address_datagrams": 7,
     }
     # The next session counts from its own start, and closes when nobody is watching.
     served._retry_at = 0
@@ -590,6 +604,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "records": 0,
         "unframed_records": 0,
         "keyframes": 0,
+        "unplayable_keyframes": 0,
         "readers_started": 0,
         "readers_with_audio": 0,
         "audio_packets": 0,
@@ -600,6 +615,9 @@ async def test_status_reports_counts_and_no_addresses(source):
         "camera_packets": None,
         "lost_packets": None,
         "unreadable_packets": None,
+        "incomplete_packets": None,
+        "overfull_packets": None,
+        "other_address_datagrams": None,
         "transport": None,
         "last_error": None,
     }

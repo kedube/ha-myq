@@ -2,9 +2,11 @@
 
 The broker supplies the media identity, a relay and an optional encryption key; none
 of those values are logged. What this receiver accepts follows clients known to work
-with TC cameras, which are lenient: any setup or media datagram from the relay or from
-a camera address the relay announced counts, and a media record is passed on as the
-camera sent it. Records are the camera's encoded H.264; nothing is decoded here.
+with TC cameras, which are lenient: until the camera confirms a port, any setup
+datagram from the relay or from a camera address the relay announced counts. A
+confirmed port then keeps to the address that confirmed it (_takes). A media record is
+passed on as the camera sent it. Records are the camera's encoded H.264; nothing is
+decoded here.
 
 The same rendezvous carries the app's audio connection, with kind "A" in place of "V"
 (seedonk_p2psession_start): the camera's microphone arrives in "wa" envelopes, and
@@ -29,6 +31,9 @@ from .errors import CannotConnect, ProtocolError
 
 CONNECT_TIMEOUT = 8.0
 FRAME_TIMEOUT = 30.0
+# Media from another of the camera's addresses is taken up only once the address that
+# confirmed the port has sent none for this long (_takes).
+PEER_SILENCE = 2.0
 MAX_PACKET = 2 * 1024 * 1024
 MAX_FRAGMENTS = 4096
 SEND_CHUNK = 540  # seedonk_p2psession's default MTU for each sent datagram.
@@ -127,6 +132,7 @@ class _Port(asyncio.DatagramProtocol):
         self.number = 0
         self.peer: _PEER | None = None
         self.ready = False
+        self.heard_at = 0.0  # When the peer last sent media, or confirmed the port.
 
     def connection_made(self, transport) -> None:
         self.transport = transport
@@ -195,9 +201,14 @@ class TendRtp:
         self._jitter = 0.0
         self._sender_report = 0
         self._sender_report_at = 0.0
-        # Counters for diagnostics: camera packets assembled, and those without video.
+        # Counters for diagnostics: camera packets assembled, and those without video;
+        # of those, the ones shorter and longer than their envelope says; and media
+        # datagrams set aside because another address than the port's peer sent them.
         self.packets = 0
         self.unreadable = 0
+        self.incomplete = 0
+        self.overfull = 0
+        self.other_address = 0
         # Sending (talkback): RTP sequence, the first send's time, the datagram message id.
         self._send_sequence = secrets.randbits(16)
         self._send_started: float | None = None
@@ -337,7 +348,10 @@ class TendRtp:
     def _receive(self, port: _Port, data: bytes, remote: _PEER) -> None:
         if self._ended.is_set() or remote[0] not in self._allowed:
             return
-        if data[:4] == _MAGIC and len(data) >= 20:
+        setup = data[:4] == _MAGIC and len(data) >= 20
+        if port.ready and not self._takes(port, remote, setup):
+            return
+        if setup:
             self._setup(port, data, remote)
         elif not port.ready:
             # Media and reports count only once the camera has confirmed this port:
@@ -347,6 +361,31 @@ class TendRtp:
             self._rtcp(data)
         else:
             self._fragment(data)
+
+    def _takes(self, port: _Port, remote: _PEER, setup: bool) -> bool:
+        """Whether a confirmed port takes this datagram: it keeps to the camera's address.
+
+        The camera may reach this host more than one way: from its own network, from
+        its public address, through the relay. Media from two of them at once would be
+        joined into each other's packets, so the media port takes the address that
+        confirmed it, and only follows another once that one has gone quiet. Setup
+        is answered only on the confirmed way, so the camera has no other one to use.
+        Reports on the control port are read from any of them, as before.
+        """
+        if port.peer is None or remote[0] == port.peer[0]:
+            if not setup and not port.index:
+                port.heard_at = time.monotonic()
+            return True
+        if setup:
+            return False
+        if port.index:
+            return True
+        now = time.monotonic()
+        if now - port.heard_at < PEER_SILENCE:
+            self.other_address += 1
+            return False
+        port.peer, port.heard_at = remote, now
+        return True
 
     def _setup(self, port: _Port, data: bytes, remote: _PEER) -> None:
         kind = data[7]
@@ -384,6 +423,8 @@ class TendRtp:
             port.send(_setup_packet(5, data[20:21] or b"\x01"), remote)
         elif kind == 5:
             port.peer = remote
+            if not port.ready:
+                port.heard_at = time.monotonic()
             port.ready = True
             if len(self._ports) == 2 and all(endpoint.ready for endpoint in self._ports):
                 self._ready.set()
@@ -429,17 +470,18 @@ class TendRtp:
         if len(packet) < 12 or packet[0] >> 6 != 2:
             return
         self.packets += 1
-        self._observe(packet)
         if self._kind == b"A":
             found = audio_frame(packet[12:], self._key)
+            self._observe(packet, found is not None)
             if found is None:
-                self.unreadable += 1
+                self._unreadable(packet[12:])
             elif self._on_audio is not None:
                 self._on_audio(*found, int.from_bytes(packet[2:4], "big"))
             return
         records = _video_records(packet[12:], self._key)
+        self._observe(packet, bool(records))
         if not records:
-            self.unreadable += 1
+            self._unreadable(packet[12:])
             return
         self._last_video_at = time.monotonic()
         for record in records:
@@ -447,9 +489,23 @@ class TendRtp:
                 return
             self._on_record(record)
 
-    def _observe(self, packet: bytes) -> None:
+    def _unreadable(self, payload: bytes) -> None:
+        """Count a packet that could not be read, and whether its length says why."""
+        self.unreadable += 1
+        if len(payload) >= 6 and payload[:2] in (b"w1", b"wa"):
+            expected = int.from_bytes(payload[2:6], "little") + 6
+            if len(payload) < expected:
+                self.incomplete += 1  # Datagrams of it never arrived.
+            elif len(payload) > expected:
+                self.overfull += 1  # Datagrams of another packet, or repeats, joined in.
+
+    def _observe(self, packet: bytes, readable: bool) -> None:
         sequence, timestamp, source = struct.unpack_from("!HII", packet, 2)
         if source != self._remote_ssrc:
+            if not readable:
+                # Pieces joined after a lost first datagram can pass for a header: only
+                # a packet that reads whole starts the count for a new source.
+                return
             self._remote_ssrc = source
             self._first_sequence = self._highest_sequence = sequence
             self._received = self._prior_expected = self._prior_received = 0

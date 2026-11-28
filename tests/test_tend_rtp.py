@@ -158,6 +158,34 @@ def test_damaged_short_and_oversize_packets_are_dropped_and_counted(monkeypatch)
     assert (receiver.packets, receiver.unreadable) == (2, 1)
 
 
+def test_unreadable_packets_say_whether_pieces_were_missing_or_joined_in():
+    receiver, records, _ = prepared_receiver(key=b"")
+    packet = rtp(envelope(SPS, IDR))
+    receiver._fragment(fragment(1, 0, packet[:20]))  # The rest never came.
+    receiver._fragment(fragment(2, 0, packet[:20]))
+    receiver._fragment(fragment(2, 1, packet[:20]))  # A piece of another copy joined in.
+    receiver._fragment(fragment(2, 2, packet[20:]))
+    receiver._fragment(fragment(3, 0, rtp(envelope(IDR, key=KEY))))  # Whole, but not readable.
+    receiver._fragment(fragment(4, 0, b"flush-it"))
+    assert records == []
+    assert (receiver.unreadable, receiver.incomplete, receiver.overfull) == (3, 1, 1)
+
+
+def test_a_damaged_packet_does_not_restart_the_loss_count_as_a_new_source():
+    receiver, _, _ = prepared_receiver(key=b"", confirmed=True)
+    receiver._fragment(fragment(1, 0, rtp(envelope(IDR), sequence=10)))  # 11 and 12 are lost.
+    # Pieces joined without their first datagram can read as a header from elsewhere.
+    receiver._fragment(fragment(2, 0, rtp(b"garbage", sequence=900, source=77)))
+    for group, sequence in ((3, 13), (4, 14)):
+        receiver._fragment(fragment(group, 0, rtp(envelope(IDR), sequence=sequence)))
+    receiver._fragment(fragment(9, 0, b"flush-it"))
+    assert receiver._remote_ssrc == 42 and receiver.lost == 2
+    # A source that changes for real is followed once one of its packets reads whole.
+    receiver._fragment(fragment(10, 0, rtp(envelope(IDR), sequence=500, source=77)))
+    receiver._fragment(fragment(11, 0, b"flush-it"))
+    assert receiver._remote_ssrc == 77 and receiver.lost == 0
+
+
 def test_relay_reply_selects_the_cameras_own_address_then_private_then_last():
     receiver, _, _ = prepared_receiver()
     media = receiver._ports[0]
@@ -243,6 +271,40 @@ def test_media_may_arrive_through_the_relay():
     receiver._receive(receiver._ports[0], fragment(1, 0, rtp(envelope(IDR))), RELAY)
     receiver._receive(receiver._ports[0], fragment(2, 0, b"next-one"), RELAY)
     assert records == [IDR]
+
+
+def test_a_confirmed_port_keeps_to_the_address_that_confirmed_it(monkeypatch):
+    """A second copy of the stream, from the camera's public address, is not joined in."""
+    clock = [100.0]
+    monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
+    receiver, records, _ = prepared_receiver(key=b"")
+    media, control = receiver._ports
+    for port in (media, control):
+        receiver._receive(port, candidates(CAMERA, PUBLIC), RELAY)
+        receiver._receive(port, setup(5, b"\x01"), CAMERA)
+    assert receiver._ready.is_set() and receiver.path == "local"
+    packet = rtp(envelope(SPS, IDR))
+    receiver._receive(media, fragment(1, 0, packet[:20]), CAMERA)
+    receiver._receive(media, fragment(1, 0, packet[:20]), PUBLIC)  # The same, the other way.
+    receiver._receive(media, fragment(1, 1, packet[20:]), CAMERA)
+    receiver._receive(media, fragment(2, 0, b"next-one"), CAMERA)
+    assert records == [SPS, IDR] and receiver.other_address == 1
+    # The other way's checks go unanswered, so the camera is not offered it.
+    before = len(sent(media))
+    receiver._receive(media, setup(3, b"\x01\x00"), PUBLIC)
+    receiver._receive(media, setup(4, b"\x01"), PUBLIC)
+    assert len(sent(media)) == before and media.peer == CAMERA
+    # Reports are read on the control port from any announced address, as before.
+    sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
+    receiver._receive(control, sender_report, PUBLIC)
+    assert receiver._sender_report == 0x33445566 and control.peer == CAMERA
+    # Once the confirmed address has gone quiet, the media still coming is followed.
+    clock[0] += tend_rtp.PEER_SILENCE
+    receiver._receive(media, fragment(3, 0, rtp(envelope(IDR), sequence=3)), PUBLIC)
+    receiver._receive(media, fragment(3, 0, b"late copy"), CAMERA)
+    receiver._receive(media, fragment(4, 0, b"next-one"), PUBLIC)
+    assert records == [SPS, IDR, IDR] and receiver.path == "remote"
+    assert receiver.other_address == 2
 
 
 async def test_receiver_report_sequence_wrap_loss_and_sender_report():

@@ -892,7 +892,11 @@ the packet kind in byte 7:
 
 Choose the camera's local address first, then any private address, then the last
 one announced (its public address). The camera may also stream through the
-relay.
+relay. Once the camera confirms a port, take that port's media and answer its
+setup packets only from the address that confirmed it. Datagrams of the same
+stream arriving another way would otherwise be joined into one packet. This
+integration follows another address only after the confirmed one has sent no
+media for two seconds.
 
 **Media.** Each camera packet is split across datagrams of at most 540 bytes of
 payload, each led by an 8-byte little-endian header: a 32-bit message number

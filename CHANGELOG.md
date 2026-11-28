@@ -5,6 +5,28 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics say why video packets could not be read: pieces
+  missing (`incomplete_packets`), or pieces of another packet joined in
+  (`overfull_packets`). They count video from another of the camera's addresses
+  (`other_address_datagrams`), and keyframes that came before the picture's
+  parameter sets, so no player could start from them (`unplayable_keyframes`).
+
+### Changed
+
+- Once a TC camera confirms the way its UDP video comes, the integration takes
+  video only from that address, and answers the camera's checks only there. If
+  the camera can also reach Home Assistant another way, such as from its public
+  address or through MyQ's relay, the two copies are no longer joined into each
+  other's packets. If that address sends nothing for two seconds while another
+  still does, the video follows the other.
+
+### Fixed
+
+- A TC camera's `lost_packets` no longer starts again from zero when a damaged
+  packet arrives.
+
 ## [0.24] - 2026-11-28
 
 ### Added

@@ -90,6 +90,23 @@ def _first_ue(data: bytes) -> int:
     return (bits >> (31 - 2 * zeros)) - 1 if zeros < 16 else 0
 
 
+def _media_counts(media: Any) -> dict[str, Any]:
+    """A session's route and packet counts; None for those its media does not keep."""
+    return {
+        "media_path": getattr(media, "path", None),
+        "camera_packets": getattr(media, "packets", None),
+        # Packets the camera numbered that never arrived (UDP only).
+        "lost_packets": getattr(media, "lost", None),
+        # Packets that arrived but could not be read; of those, the ones missing
+        # datagrams, and the ones with datagrams of another packet joined in.
+        "unreadable_packets": getattr(media, "unreadable", None),
+        "incomplete_packets": getattr(media, "incomplete", None),
+        "overfull_packets": getattr(media, "overfull", None),
+        # Video datagrams set aside as another of the camera's addresses sent them.
+        "other_address_datagrams": getattr(media, "other_address", None),
+    }
+
+
 def _observed(task: asyncio.Future[Any]) -> None:
     """Mark a background task's outcome as seen; its waiters report it themselves."""
     if not task.cancelled():
@@ -183,6 +200,7 @@ class TendSource:
         self.records = 0
         self.unframed = 0
         self.keyframes = 0
+        self.unplayable_keyframes = 0
         self.audio_packets = 0
         self.audio_codec: str | None = None
         self.audio_started_after: float | None = None
@@ -195,7 +213,8 @@ class TendSource:
         # a session's own counts go with its media.
         self.session_ends: dict[str, int] = {}
         self.last_session: dict[str, Any] | None = None
-        self._counts_at_open = (0, 0)  # Records and keyframes as the session opened.
+        # Records, keyframes and unplayable keyframes as the session opened.
+        self._counts_at_open = (0, 0, 0)
 
     @property
     def session(self) -> Any:
@@ -222,6 +241,8 @@ class TendSource:
             # Records that were not H.264 with start codes, so could not be served.
             "unframed_records": self.unframed,
             "keyframes": self.keyframes,
+            # Keyframes that came before the session's parameter sets: none could play.
+            "unplayable_keyframes": self.unplayable_keyframes,
             # Readers whose stream began, and those whose first tables listed audio.
             "readers_started": self.readers_started,
             "readers_with_audio": self.readers_with_audio,
@@ -231,11 +252,7 @@ class TendSource:
             "audio_codec": self.audio_codec,
             "audio_dropped": self._audio.dropped,
             "audio_started_after": self.audio_started_after,
-            "media_path": getattr(media, "path", None),
-            "camera_packets": getattr(media, "packets", None),
-            # Packets the camera numbered that never arrived (UDP only).
-            "lost_packets": getattr(media, "lost", None),
-            "unreadable_packets": getattr(media, "unreadable", None),
+            **_media_counts(media),
             "transport": transport if isinstance(transport, dict) else self.last_transport,
             "last_error": self.last_error,
         }
@@ -348,7 +365,7 @@ class TendSource:
                 self.last_error = None
                 self._session = session
                 self._opened = time.monotonic()
-                self._counts_at_open = (self.records, self.keyframes)
+                self._counts_at_open = (self.records, self.keyframes, self.unplayable_keyframes)
                 self._watch = asyncio.create_task(self._watch_session(session))
                 if not self._readers:
                     # Whoever asked has left; keep it for their retry, briefly.
@@ -453,6 +470,7 @@ class TendSource:
             return
         if keyframe:
             if not self._sps or not self._pps:
+                self.unplayable_keyframes += 1
                 return  # Not decodable by anyone yet.
             self.keyframes += 1
             body = [
@@ -521,17 +539,14 @@ class TendSource:
 
     def _session_ended(self, session: VideoSession, ended: str) -> None:
         """Keep an ending session's counts for diagnostics, and count how it ended."""
-        media = getattr(session, "media", None)
-        records, keyframes = self._counts_at_open
+        records, keyframes, unplayable = self._counts_at_open
         self.last_session = {
             "ended": ended,
             "seconds": round(max(0.0, time.monotonic() - self._opened), 1),
             "records": self.records - records,
             "keyframes": self.keyframes - keyframes,
-            "media_path": getattr(media, "path", None),
-            "camera_packets": getattr(media, "packets", None),
-            "lost_packets": getattr(media, "lost", None),
-            "unreadable_packets": getattr(media, "unreadable", None),
+            "unplayable_keyframes": self.unplayable_keyframes - unplayable,
+            **_media_counts(getattr(session, "media", None)),
         }
         if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:
             self.session_ends[ended] = self.session_ends.get(ended, 0) + 1
