@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.25] - 2026-11-28
+
 ### Added
 
 - A TC camera's diagnostics say why video packets could not be read: pieces
