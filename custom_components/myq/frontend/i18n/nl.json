@@ -70,7 +70,11 @@
     "unavailable": "Camera niet beschikbaar",
     "updated": "Bijgewerkt {time}",
     "loading": "Afbeelding wordt geladen…",
-    "live_failed": "Livevideo mislukt. Momentopnamen worden weergegeven."
+    "live_failed": "Livevideo mislukt. Momentopnamen worden weergegeven.",
+    "talk": "Ingedrukt houden om te praten",
+    "talk_failed": "Praten via de camera is mislukt.",
+    "microphone_blocked": "Geef deze site toegang tot de microfoon om te praten.",
+    "microphone_unavailable": "Praten werkt alleen als Home Assistant via HTTPS is geopend."
   },
   "card": {
     "name": "MyQ-garagedeur",

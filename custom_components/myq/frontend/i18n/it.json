@@ -70,7 +70,11 @@
     "unavailable": "Telecamera non disponibile",
     "updated": "Aggiornato {time}",
     "loading": "Caricamento immagine…",
-    "live_failed": "Video in diretta non riuscito. Vengono mostrate istantanee."
+    "live_failed": "Video in diretta non riuscito. Vengono mostrate istantanee.",
+    "talk": "Tieni premuto per parlare",
+    "talk_failed": "Impossibile parlare tramite la telecamera.",
+    "microphone_blocked": "Consenti a questo sito di usare il microfono per parlare.",
+    "microphone_unavailable": "Per parlare, apri Home Assistant tramite HTTPS."
   },
   "card": {
     "name": "Porta del garage MyQ",

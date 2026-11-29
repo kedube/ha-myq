@@ -78,7 +78,11 @@
     "unavailable": "Kamera niedostępna",
     "updated": "Zaktualizowano {time}",
     "loading": "Wczytywanie obrazu…",
-    "live_failed": "Transmisja na żywo nie powiodła się. Wyświetlane są zdjęcia."
+    "live_failed": "Transmisja na żywo nie powiodła się. Wyświetlane są zdjęcia.",
+    "talk": "Przytrzymaj, aby mówić",
+    "talk_failed": "Nie udało się mówić przez kamerę.",
+    "microphone_blocked": "Zezwól tej witrynie na użycie mikrofonu, aby mówić.",
+    "microphone_unavailable": "Mówienie wymaga otwarcia Home Assistant przez HTTPS."
   },
   "card": {
     "name": "Brama garażowa MyQ",

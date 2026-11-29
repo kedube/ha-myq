@@ -319,6 +319,7 @@ export class DoorCard {
     if (cameraId) {
       this.camera ??= new CameraView(this.panel);
       this.camera.setEntity(cameraId);
+      this.camera.setTalk(door.camera_talk);
       this.view = readPreference(`view:${door.device_id}`, "door") === "camera" ? "camera" : "door";
     } else {
       this.camera?.destroy();

@@ -14,7 +14,9 @@ import io
 import re
 import struct
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -31,6 +33,10 @@ if TYPE_CHECKING:
 VIDEO = "https://media.hubs.tend-us.tendplatform.com"
 FRAME_MS = 20
 MAX_SECONDS = 120  # The longest clip sent in one talk.
+# A live talk's microphone audio arrives as 16-bit mono PCM at this rate.
+MICROPHONE_RATE = 16000
+LIVE_HOLD_FRAMES = 6  # 120 ms, as the app's AUDIO_CAPTURE_PRE_BUFFERING_TIME_IN_MS.
+LIVE_MAX_FRAMES = 25  # Half a second.
 # How long a talk waits for the camera's own sound to learn its codec, when the camera
 # lists none.
 HEAR_SECONDS = 3.0
@@ -151,15 +157,44 @@ def stop_message(dest: bytes, sid: bytes) -> bytes:
     return _message(_STOP, dest, sid, bytes(4))
 
 
-def encode_audio(data: bytes, codec: str, max_seconds: float = MAX_SECONDS) -> list[bytes]:
-    """Decode an audio file and encode it in 20 ms frames for the camera (blocking).
+def _codec_rate(codec: str) -> int:
+    if codec not in ("opus", "g711"):
+        raise CommandRejected("The camera does not accept a supported talkback codec")
+    return 16000 if codec == "opus" else 8000
+
+
+def _encoder(codec: str) -> av.AudioCodecContext:
+    """The camera's encoder, for 20 ms frames of 16-bit mono PCM at the codec's rate.
 
     Opus: libopus at 16 kHz mono, VOIP, complexity 1, constant bit rate at libopus' own
     default (InitOpusAudio). G.711: µ-law at 8 kHz.
     """
-    if codec not in ("opus", "g711"):
-        raise CommandRejected("The camera does not accept a supported talkback codec")
-    rate = 16000 if codec == "opus" else 8000
+    rate = _codec_rate(codec)
+    samples = rate * FRAME_MS // 1000
+    try:
+        if codec == "opus":
+            context = av.CodecContext.create("libopus", "w")
+            context.options = {
+                "application": "voip",
+                "vbr": "off",
+                "compression_level": "1",
+                "frame_duration": str(FRAME_MS),
+            }
+            # libopus' own default for 16 kHz mono 20 ms frames: 60*Fs/frame + Fs*channels.
+            context.bit_rate = 60 * rate // samples + rate
+        else:
+            context = av.CodecContext.create("pcm_mulaw", "w")
+    except (av.FFmpegError, ValueError):
+        raise CommandRejected("This Home Assistant cannot encode talkback audio") from None
+    if not isinstance(context, av.AudioCodecContext):
+        raise CommandRejected("This Home Assistant cannot encode talkback audio")
+    context.sample_rate, context.layout, context.format = rate, "mono", "s16"
+    return context
+
+
+def encode_audio(data: bytes, codec: str, max_seconds: float = MAX_SECONDS) -> list[bytes]:
+    """Decode an audio file and encode it in 20 ms frames for the camera (blocking)."""
+    rate = _codec_rate(codec)
     samples = rate * FRAME_MS // 1000
     limit = int(max_seconds * rate) * 2
     pcm = bytearray()
@@ -187,24 +222,7 @@ def encode_audio(data: bytes, codec: str, max_seconds: float = MAX_SECONDS) -> l
     step = samples * 2
     if len(pcm) % step:
         pcm += bytes(step - len(pcm) % step)
-    try:
-        if codec == "opus":
-            context = av.CodecContext.create("libopus", "w")
-            context.options = {
-                "application": "voip",
-                "vbr": "off",
-                "compression_level": "1",
-                "frame_duration": str(FRAME_MS),
-            }
-            # libopus' own default for 16 kHz mono 20 ms frames: 60*Fs/frame + Fs*channels.
-            context.bit_rate = 60 * rate // samples + rate
-        else:
-            context = av.CodecContext.create("pcm_mulaw", "w")
-    except (av.FFmpegError, ValueError):
-        raise CommandRejected("This Home Assistant cannot encode talkback audio") from None
-    if not isinstance(context, av.AudioCodecContext):
-        raise CommandRejected("This Home Assistant cannot encode talkback audio")
-    context.sample_rate, context.layout, context.format = rate, "mono", "s16"
+    context = _encoder(codec)
     packets: list[bytes] = []
     for index, offset in enumerate(range(0, len(pcm), step)):
         frame = av.AudioFrame(format="s16", layout="mono", samples=samples)
@@ -248,6 +266,22 @@ class Talkback:
             raise CannotConnect("Talkback is not open")
         await self._link.send(message)
 
+    async def begin(self, codec: str) -> None:
+        """START, naming the codec the audio comes in."""
+        await self._send(start_message(self._dest, self._sid, codec))
+
+    async def send_frame(self, sequence: int, frame: bytes) -> None:
+        """One DATA message: a 20 ms frame, numbered from 0."""
+        await self._send(data_message(self._dest, self._sid, sequence, frame))
+
+    async def end(self) -> None:
+        """STOP, given up on after 2 seconds or if the connection is gone."""
+        try:
+            async with asyncio.timeout(2):
+                await self._send(stop_message(self._dest, self._sid))
+        except (OSError, TimeoutError, MyQError):
+            pass
+
     async def stream(
         self,
         frames: list[bytes],
@@ -257,21 +291,119 @@ class Talkback:
         """START, a DATA message every 20 ms in real time, then STOP (even if cancelled)."""
         loop = asyncio.get_running_loop()
         try:
-            await self._send(start_message(self._dest, self._sid, codec))
+            await self.begin(codec)
             await sleep(FRAME_MS / 1000)
             began = loop.time()
             for sequence, frame in enumerate(frames):
-                await self._send(data_message(self._dest, self._sid, sequence, frame))
+                await self.send_frame(sequence, frame)
                 await sleep(max(0.0, began + (sequence + 1) * FRAME_MS / 1000 - loop.time()))
         finally:
-            try:
-                async with asyncio.timeout(2):
-                    await self._send(stop_message(self._dest, self._sid))
-            except (OSError, TimeoutError, MyQError):
-                pass
+            await self.end()
 
     async def close(self) -> None:
         """Close a connection opened for this talk; a shared one stays open."""
         link, self._link = self._link, None
         if link is not None and self._owned:
             await link.close()
+
+
+class FrameEncoder:
+    """Encode a microphone's audio for the camera as it arrives, in 20 ms frames.
+
+    The audio comes as 16-bit mono PCM at 16 kHz (MICROPHONE_RATE), in pieces of any
+    length; G.711 takes it at 8 kHz.
+    """
+
+    def __init__(self, codec: str) -> None:
+        rate = _codec_rate(codec)
+        self._context = _encoder(codec)
+        self._resampler = (
+            None
+            if rate == MICROPHONE_RATE
+            else av.AudioResampler(format="s16", layout="mono", rate=rate)
+        )
+        self._step = rate * FRAME_MS // 1000 * 2
+        self._pending = bytearray()
+        self._taken = 0  # Microphone samples taken in, as the resampler's clock.
+        self._frames = 0
+
+    def encode(self, pcm: bytes) -> list[bytes]:
+        """The whole frames the audio so far completes; a partial frame waits for more."""
+        samples = len(pcm) // 2
+        if not samples:
+            return []
+        if self._resampler is None:
+            self._pending += pcm[: samples * 2]
+        else:
+            frame = av.AudioFrame(format="s16", layout="mono", samples=samples)
+            frame.planes[0].update(pcm[: samples * 2])
+            frame.sample_rate, frame.pts = MICROPHONE_RATE, self._taken
+            frame.time_base = Fraction(1, MICROPHONE_RATE)
+            for out in self._resampler.resample(frame):
+                self._pending += bytes(out.planes[0])[: out.samples * 2]
+        self._taken += samples
+        encoded: list[bytes] = []
+        while len(self._pending) >= self._step:
+            chunk = bytes(self._pending[: self._step])
+            del self._pending[: self._step]
+            frame = av.AudioFrame(format="s16", layout="mono", samples=self._step // 2)
+            frame.planes[0].update(chunk)
+            frame.sample_rate = self._context.sample_rate
+            frame.pts = self._frames * (self._step // 2)
+            self._frames += 1
+            encoded.extend(bytes(packet) for packet in self._context.encode(frame))
+        return [packet for packet in encoded if packet]
+
+
+class LiveTalk:
+    """A talk fed by a microphone while the person speaks, as the app's push-to-talk.
+
+    Frames wait until LIVE_HOLD_FRAMES are queued, as the app holds 120 ms of sound
+    before it sends, then go out one every 20 ms. After a gap in the sound the hold
+    begins again. A talk that falls more than LIVE_MAX_FRAMES behind drops its oldest
+    frames, so what the camera plays stays close to what is being said.
+    """
+
+    def __init__(self, talk: Talkback, codec: str) -> None:
+        self._talk, self._codec = talk, codec
+        self._encoder = FrameEncoder(codec)
+        self._frames: deque[bytes] = deque()
+        self._wake = asyncio.Event()
+        self._finishing = False
+        self.dropped = 0
+
+    def feed(self, pcm: bytes) -> None:
+        """Microphone audio: 16-bit mono PCM at 16 kHz."""
+        if self._finishing:
+            return
+        self._frames.extend(self._encoder.encode(pcm))
+        while len(self._frames) > LIVE_MAX_FRAMES:
+            self._frames.popleft()
+            self.dropped += 1
+        if len(self._frames) >= LIVE_HOLD_FRAMES:
+            self._wake.set()
+
+    def finish(self) -> None:
+        """Send what is queued, then STOP."""
+        self._finishing = True
+        self._wake.set()
+
+    async def run(self, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
+        """START, the frames as they come, then STOP once finished (even if cancelled)."""
+        loop = asyncio.get_running_loop()
+        sequence = 0
+        try:
+            await self._talk.begin(self._codec)
+            await sleep(FRAME_MS / 1000)
+            while True:
+                await self._wake.wait()
+                self._wake.clear()
+                began, sent = loop.time(), 0
+                while self._frames:
+                    await self._talk.send_frame(sequence, self._frames.popleft())
+                    sequence, sent = sequence + 1, sent + 1
+                    await sleep(max(0.0, began + sent * FRAME_MS / 1000 - loop.time()))
+                if self._finishing:
+                    return
+        finally:
+            await self._talk.end()

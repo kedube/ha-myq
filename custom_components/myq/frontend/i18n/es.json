@@ -70,7 +70,11 @@
     "unavailable": "Cámara no disponible",
     "updated": "Actualizado {time}",
     "loading": "Cargando imagen…",
-    "live_failed": "Falló el vídeo en directo. Se muestran instantáneas."
+    "live_failed": "Falló el vídeo en directo. Se muestran instantáneas.",
+    "talk": "Mantén pulsado para hablar",
+    "talk_failed": "No se pudo hablar a través de la cámara.",
+    "microphone_blocked": "Permite que este sitio use el micrófono para hablar.",
+    "microphone_unavailable": "Para hablar, abre Home Assistant mediante HTTPS."
   },
   "card": {
     "name": "Puerta de garaje MyQ",

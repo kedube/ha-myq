@@ -219,14 +219,69 @@ test("editor keeps its pickers when Home Assistant pushes new state", () => {
   editor.setConfig({ entity: "camera.garage" });
   editor.hass = f.hass;
   const pickers = [...editor.shadowRoot.nodes];
-  assert.equal(pickers.length, 3);
+  assert.equal(pickers.length, 4);
   const update = { ...f.hass };
   editor.hass = update;
   assert.deepEqual(editor.shadowRoot.nodes, pickers);
   assert.ok(pickers.every((picker) => picker.hass === update));
   editor.setConfig({ entity: "camera.other", microphone_on: "button.talk" });
   assert.deepEqual(editor.shadowRoot.nodes, pickers);
-  assert.deepEqual(pickers.map((picker) => picker.value), ["camera.other", "button.talk", ""]);
+  assert.deepEqual(pickers.map((picker) => picker.value), ["camera.other", "button.talk", "", ""]);
+});
+
+/** Stands in for frontend/talk.js's TendTalk, recording what the card asks of it. */
+function fakeTendTalk(f, { start } = {}) {
+  const talks = [];
+  class TendTalk {
+    constructor(hass, speaker, onEnded) {
+      Object.assign(this, { hass, speaker, onEnded, log: [] });
+      talks.push(this);
+    }
+    async prepare() { this.log.push("prepare"); }
+    async start() { this.log.push("start"); return start ? start() : true; }
+    stop() { this.log.push("stop"); }
+    close() { this.log.push("close"); }
+  }
+  f.registry.get("myq-live-card").loadTalk = async () => ({ TendTalk });
+  f.card.setConfig({ entity: "camera.garage", speaker: "media_player.garage_speaker" });
+  return talks;
+}
+
+test("a TC camera talks through its speaker, not the view's connection", async () => {
+  const f = fixture();
+  const talks = fakeTendTalk(f);
+  await f.card._start(true); await tick();
+  assert.equal(f.microphoneRequests, 0, "the shared talk module opens the microphone");
+  assert.deepEqual(f.peers[0].transceivers.map((x) => [x.kind, x.direction]),
+    [["video", "recvonly"], ["audio", "recvonly"]]);
+  const [talk] = talks;
+  assert.equal(talk.speaker, "media_player.garage_speaker");
+  await f.card._talk(true);
+  assert.equal(f.card._current.pressed, true);
+  await f.card._talk(false);
+  f.window.dispatchEvent(new Event("blur"));
+  assert.deepEqual(talk.log, ["prepare", "start", "stop", "stop"]);
+  assert.ok(!f.calls.some((call) => call.domain === "button"), "no microphone buttons are pressed");
+  await f.card._talk(true);
+  await f.card._stop(); await tick();
+  assert.deepEqual(talk.log.slice(-2), ["start", "close"]);
+  assert.ok(!f.calls.some((call) => call.domain === "button"));
+});
+
+test("a TC talk that fails leaves the view playing", async () => {
+  const f = fixture();
+  fakeTendTalk(f, { start: () => Promise.reject(Object.assign(new Error("x"), { detail: "The camera is busy" })) });
+  await f.card._start(true); await tick();
+  await f.card._talk(true);
+  assert.notEqual(f.card._current, null);
+  assert.equal(f.card._current.pressed, false);
+  assert.equal(f.peers[0].closed, undefined);
+  await f.card._stop();
+});
+
+test("a speaker must be a media player", () => {
+  const f = fixture();
+  assert.throws(() => f.card.setConfig({ entity: "camera.garage", speaker: "button.x" }), /media player/);
 });
 
 test("loading the module a second time neither throws nor lists the card twice", () => {

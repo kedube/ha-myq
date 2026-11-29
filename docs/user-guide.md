@@ -397,23 +397,46 @@ their brightness. A sleeping camera is woken before a setting is changed.
 
 ### Two-way audio
 
-For cameras on the WebRTC route, the **MyQ live view** card adds talkback. It
-loads automatically; add it to a dashboard and choose the camera and its two
-microphone buttons in the card editor, or in YAML:
+While a camera's live video plays in the **MyQ** sidebar panel or a MyQ door
+card, hold **Hold to talk** (or Space or Enter) to speak through the camera, as
+with the MyQ app's push-to-talk. The button appears for cameras that can talk,
+for users allowed to control the camera.
+
+- TC cameras talk through their **Speaker**, over the live view's audio
+  connection. The first press asks for microphone permission; the microphone
+  then stays open, muted, until the live view stops. The button turns red once
+  the camera is listening.
+- Cameras on the WebRTC route play in a live view of the panel's own, which
+  sends the microphone on the same connection and unmutes it with the camera's
+  microphone buttons. With several viewers, only the first viewer can talk.
+- Releasing the button, leaving the tab or 30 seconds ends each talk. The
+  browser's echo cancellation keeps the camera's own sound out of the
+  microphone.
+- Browsers allow microphone access only over HTTPS or on localhost.
+
+The **MyQ live view** card talks too. It loads automatically; add it to a
+dashboard and choose the camera in the card editor, then the camera's speaker
+for a TC camera or its two microphone buttons for a camera on the WebRTC route.
+In YAML:
 
 ```yaml
 type: custom:myq-live-card
 entity: camera.garage_camera
-microphone_on: button.garage_camera_enable_microphone_for_30_seconds
-microphone_off: button.garage_camera_mute_microphone
+speaker: media_player.garage_camera_speaker
+```
+
+```yaml
+type: custom:myq-live-card
+entity: camera.front_camera
+microphone_on: button.front_camera_enable_microphone_for_30_seconds
+microphone_off: button.front_camera_mute_microphone
 ```
 
 **Start view** opens video and audio without a microphone. **Start with
 microphone** asks for microphone permission and starts muted; hold **Hold to
 talk** (or Space or Enter) to speak. Releasing it, leaving the tab, the
-30-second limit or closing the view mutes the microphone. Browsers allow
-microphone access only over HTTPS or on localhost. With several viewers, only
-the first viewer can talk.
+30-second limit or closing the view mutes the microphone. A TC camera's talk
+that fails leaves the video playing.
 
 ### Speaker
 
@@ -440,6 +463,9 @@ data:
   lists for its speaker, or, when it lists none, in the codec of the camera's
   own sound.
 - Playing something new stops what is playing; **Stop** ends it early.
+- Talking with **Hold to talk** (see [Two-way audio](#two-way-audio)) goes
+  through the Speaker too: it stops what is playing, and the Speaker shows as
+  playing while someone talks.
 - It needs an account role that can control devices.
 
 A camera that lists sounds stored on it (only some cameras do) offers them when

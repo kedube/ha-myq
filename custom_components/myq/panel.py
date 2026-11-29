@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Final, NotRequired, TypedDict
 
 import voluptuous as vol
-from homeassistant.auth.permissions.const import POLICY_READ
+from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.websocket_api.connection import ActiveConnection
@@ -40,7 +40,10 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 from homeassistant.util.hass_dict import HassKey
 
+from .api.tend_audio import can_talk
+from .camera import _live_route
 from .const import CAMERA_SUFFIX, DOMAIN
+from .media_player import _talks
 from .panel_options import panel_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,11 +158,22 @@ class StoredPanel(TypedDict):
     settings: PanelSettings
 
 
+class TalkPayload(TypedDict, total=False):
+    """How a camera's live view talks: "tend" through its Speaker (TC cameras), or
+    "webrtc" with the view's own microphone, unmuted by its two microphone buttons."""
+
+    route: str
+    speaker: str
+    microphone_on: str
+    microphone_off: str
+
+
 class DoorPayload(TypedDict):
     device_id: str
     name: str
     model: str | None
     entities: dict[str, str]
+    camera_talk: NotRequired[TalkPayload]
 
 
 class CameraPayload(TypedDict):
@@ -167,6 +181,7 @@ class CameraPayload(TypedDict):
     name: str
     model: str | None
     entity_id: str
+    talk: NotRequired[TalkPayload]
 
 
 class AccountPayload(TypedDict):
@@ -263,8 +278,13 @@ class MyQPanel:
         is_admin: bool,
         every_account: bool = False,
         can_read: Callable[[str], bool] | None = None,
+        can_control: Callable[[str], bool] | None = None,
     ) -> PanelPayload:
-        """Describe the doors and cameras of the entries that show the panel, or of all entries."""
+        """Describe the doors and cameras of the entries that show the panel, or of all entries.
+
+        A camera's way to talk is given only to a user who may control the entities
+        involved.
+        """
         device_registry = dr.async_get(self.hass)
         entity_registry = er.async_get(self.hass)
         doors: list[DoorPayload] = []
@@ -278,7 +298,14 @@ class MyQPanel:
             entry_doors: list[DoorPayload] = []
             entry_cameras: list[CameraPayload] = []
             for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
-                _add_device(entity_registry, entry, device, entry_doors, entry_cameras, can_read)
+                _add_device(
+                    entity_registry,
+                    entry,
+                    device,
+                    (entry_doors, entry_cameras),
+                    can_read,
+                    can_control,
+                )
             # Cameras keep their own registry devices here. The coordinator links an
             # associated camera to its opener after both entities have been registered.
             openers = {door["device_id"]: door for door in entry_doors}
@@ -291,6 +318,8 @@ class MyQPanel:
                 )
                 if opener is not None and "camera" not in opener["entities"]:
                     opener["entities"]["camera"] = camera["entity_id"]
+                    if "talk" in camera:
+                        opener["camera_talk"] = camera["talk"]
                 else:
                     cameras.append(camera)
             doors.extend(entry_doors)
@@ -423,13 +452,14 @@ def _add_device(
     entity_registry: er.EntityRegistry,
     entry: ConfigEntry,
     device: dr.DeviceEntry,
-    doors: list[DoorPayload],
-    cameras: list[CameraPayload],
+    found: tuple[list[DoorPayload], list[CameraPayload]],
     can_read: Callable[[str], bool] | None,
+    can_control: Callable[[str], bool] | None,
 ) -> None:
     device_keys = {value for domain, value in device.identifiers if domain == DOMAIN}
     if not device_keys or device.disabled_by is not None:
         return
+    doors, cameras = found
     entities: dict[str, str] = {}
     registered = [
         entity
@@ -466,16 +496,49 @@ def _add_device(
         }.get((entity.domain, suffix), suffix)
         entities.setdefault(role, entity.entity_id)
     name = device.name_by_user or device.name or ""
+    talk = _talk(entry, device_keys, entities, can_control)
     if "cover" in entities:
-        doors.append(
-            DoorPayload(device_id=device.id, name=name, model=device.model, entities=entities)
-        )
+        door = DoorPayload(device_id=device.id, name=name, model=device.model, entities=entities)
+        if talk is not None:
+            door["camera_talk"] = talk
+        doors.append(door)
     elif "camera" in entities:
-        cameras.append(
-            CameraPayload(
-                device_id=device.id, name=name, model=device.model, entity_id=entities["camera"]
-            )
+        camera = CameraPayload(
+            device_id=device.id, name=name, model=device.model, entity_id=entities["camera"]
         )
+        if talk is not None:
+            camera["talk"] = talk
+        cameras.append(camera)
+
+
+def _talk(
+    entry: ConfigEntry,
+    device_keys: set[str],
+    entities: Mapping[str, str],
+    can_control: Callable[[str], bool] | None,
+) -> TalkPayload | None:
+    """How the device's camera talks from a live view, if it can and the user may."""
+    camera = entities.get("camera")
+    data = getattr(getattr(entry, "runtime_data", None), "data", None)
+    if camera is None or data is None:
+        return None
+    allowed = can_control or (lambda _entity_id: True)
+    for key in device_keys:
+        device = data.devices.get(key)
+        if device is None or not device.is_camera:
+            continue
+        details = data.cameras.get(key, {})
+        route = _live_route(device, details)
+        speaker = entities.get("speaker")
+        if route == "legacy" and _talks(device, details) and speaker is not None:
+            if allowed(camera) and allowed(speaker):
+                return TalkPayload(route="tend", speaker=speaker)
+        on = entities.get("camera_control_talkback_on")
+        off = entities.get("camera_control_talkback_off")
+        if route == "kvs" and can_talk(details) and on is not None and off is not None:
+            if allowed(camera) and allowed(on) and allowed(off):
+                return TalkPayload(route="webrtc", microphone_on=on, microphone_off=off)
+    return None
 
 
 def _stored_panel(data: Mapping[str, Any] | None) -> StoredPanel:
@@ -532,6 +595,9 @@ def _ws_subscribe(hass: HomeAssistant, connection: ActiveConnection, msg: dict[s
             every_account=every_account,
             can_read=lambda entity_id: connection.user.permissions.check_entity(
                 entity_id, POLICY_READ
+            ),
+            can_control=lambda entity_id: connection.user.permissions.check_entity(
+                entity_id, POLICY_CONTROL
             ),
         )
         if payload != last:

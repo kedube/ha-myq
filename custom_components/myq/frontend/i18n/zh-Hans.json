@@ -66,7 +66,11 @@
     "unavailable": "摄像头不可用",
     "updated": "上次更新：{time}",
     "loading": "正在加载图像…",
-    "live_failed": "实时视频播放失败。正在显示快照。"
+    "live_failed": "实时视频播放失败。正在显示快照。",
+    "talk": "按住说话",
+    "talk_failed": "无法通过摄像头讲话。",
+    "microphone_blocked": "请允许此网站使用麦克风以便讲话。",
+    "microphone_unavailable": "讲话需要通过 HTTPS 打开 Home Assistant。"
   },
   "card": {
     "name": "MyQ 车库门",

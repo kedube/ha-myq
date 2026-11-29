@@ -1,11 +1,14 @@
 /** Camera snapshots with on-demand live video through Home Assistant's own camera player. */
 
-import { h, icon, moreInfo, relativeTime, supportsFeature } from "./dom.js";
+import { h, icon, moreInfo, relativeTime, supportsFeature, toast } from "./dom.js";
 import { currentLocale, t } from "./i18n.js";
+import { TendTalk, WebRtcView } from "./talk.js";
 
 /** Matches the integration's shared 30-second snapshot cache, so polling never adds cloud requests. */
 const REFRESH_MS = 30000;
 const STREAM_FEATURE = 2;
+/** One press talks for at most this long, as the integration's own limit. */
+const TALK_MS = 30000;
 let playerReady;
 
 /** Load Home Assistant's camera player element if no other page has loaded it yet. */
@@ -62,13 +65,64 @@ export class CameraView {
       { class: "glass-button", type: "button", onclick: () => moreInfo(this.host, this.entityId) },
       icon("mdi:arrow-expand"),
     );
+    /** How the camera talks, from the panel payload; null if it cannot or the user may not. */
+    this.talk = null;
+    this._talking = false;
+    this._talkGeneration = 0;
+    this._talkTimer = 0;
+    /** @type {TendTalk | null} */
+    this._tendTalk = null;
+    /** The live view of a WebRTC camera that talks, in place of Home Assistant's player. */
+    /** @type {WebRtcView | null} */
+    this._webrtc = null;
+    this._talkLabel = h("span");
+    this.talkButton = h(
+      "button",
+      {
+        class: "glass-button wide talk",
+        type: "button",
+        "aria-pressed": "false",
+        onpointerdown: (event) => {
+          event.preventDefault();
+          if (event.button !== 0) return;
+          this.talkButton.setPointerCapture?.(event.pointerId);
+          this._talkStart();
+        },
+        onpointerup: () => this._talkEnd(),
+        onpointercancel: () => this._talkEnd(),
+        onlostpointercapture: () => this._talkEnd(),
+        onkeydown: (event) => {
+          if (event.key !== " " && event.key !== "Enter") return;
+          event.preventDefault();
+          if (!event.repeat) this._talkStart();
+        },
+        onkeyup: (event) => {
+          if (event.key !== " " && event.key !== "Enter") return;
+          event.preventDefault();
+          this._talkEnd();
+        },
+        oncontextmenu: (event) => event.preventDefault(),
+      },
+      icon("mdi:microphone"),
+      this._talkLabel,
+    );
     /** Buttons for the host to place in its own toolbar. */
-    this.controls = h("span", { class: "camera-controls" }, this.liveButton, this.expandButton);
+    this.controls = h(
+      "span",
+      { class: "camera-controls" },
+      this.liveButton,
+      this.talkButton,
+      this.expandButton,
+    );
     this._observer = new IntersectionObserver((entries) => {
       this._visible = entries.some((entry) => entry.isIntersecting);
       this._schedule();
     });
-    this._onVisibility = () => this._schedule();
+    this._onVisibility = () => {
+      if (document.hidden) this._talkEnd();
+      this._schedule();
+    };
+    this._onBlur = () => this._talkEnd();
   }
 
   setEntity(entityId) {
@@ -79,6 +133,16 @@ export class CameraView {
     this._attemptedAt = 0;
     this.el.classList.remove("has-image");
     this._stopLive();
+  }
+
+  /** @param {import("./types.js").TalkPayload | null | undefined} talk */
+  setTalk(talk) {
+    const next = talk ?? null;
+    if (JSON.stringify(next) === JSON.stringify(this.talk)) return;
+    // A view opened for the old way of talking is no use for the new one.
+    if (this.live) this._stopLive();
+    this.talk = next;
+    this._render();
   }
 
   update(hass) {
@@ -111,6 +175,7 @@ export class CameraView {
     this.active = true;
     this._observer.observe(this.el);
     document.addEventListener("visibilitychange", this._onVisibility);
+    window.addEventListener("blur", this._onBlur);
     this._render();
     this._schedule();
   }
@@ -120,6 +185,7 @@ export class CameraView {
     this.active = false;
     this._observer.disconnect();
     document.removeEventListener("visibilitychange", this._onVisibility);
+    window.removeEventListener("blur", this._onBlur);
     clearTimeout(this._timer);
     this._timer = 0;
     this._stopLive();
@@ -173,6 +239,11 @@ export class CameraView {
     const request = ++this._liveRequest;
     this._liveFailed = false;
     this._render();
+    if (this.talk?.route === "webrtc") {
+      // Started within the click, so the browser lets its sound play.
+      this._startWebRtc(this.talk);
+      return;
+    }
     const ready = await ensureCameraPlayer();
     if (request !== this._liveRequest || !this.active || this.live || !this.canStream) return;
     if (!ready) {
@@ -207,13 +278,82 @@ export class CameraView {
     this._render();
   }
 
+  /** Home Assistant's player only receives, so a WebRTC camera that talks gets a view of its own. */
+  _startWebRtc(talk) {
+    const view = new WebRtcView(this.hass, this.entityId, talk, () => {
+      if (this._webrtc !== view) return;
+      this._stopLive(true);
+      this._schedule();
+    });
+    this._webrtc = view;
+    this.live = true;
+    clearTimeout(this._timer);
+    this._timer = 0;
+    this.el.append(view.el);
+    this._render();
+    view.start();
+  }
+
   _stopLive(failed = false) {
     ++this._liveRequest;
+    this._talkEnd();
+    this._tendTalk?.close();
+    this._tendTalk = null;
+    const webrtc = this._webrtc;
+    this._webrtc = null;
+    webrtc?.close();
     this._player?.remove();
     this._player = null;
     this.live = false;
     this._liveFailed = failed;
     this._render();
+  }
+
+  get _canTalk() {
+    return this.live && Boolean(this.talk) && (this.talk?.route !== "webrtc" || Boolean(this._webrtc));
+  }
+
+  /** Talk while the button is held: the camera listens until it is released. */
+  async _talkStart() {
+    if (this._talking || !this._canTalk || document.hidden) return;
+    const talk = /** @type {import("./types.js").TalkPayload} */ (this.talk);
+    this._talking = true;
+    const generation = ++this._talkGeneration;
+    this._renderTalk("connecting");
+    try {
+      let started;
+      if (talk.route === "tend") {
+        // Its microphone stays open, muted, until the live view stops.
+        this._tendTalk ??= new TendTalk(this.hass, /** @type {string} */ (talk.speaker), () =>
+          this._talkEnd(),
+        );
+        started = await this._tendTalk.start();
+      } else {
+        started = await /** @type {WebRtcView} */ (this._webrtc).talk(true);
+      }
+      if (!started || generation !== this._talkGeneration) return;
+      this._renderTalk("talking");
+      this._talkTimer = setTimeout(() => this._talkEnd(), TALK_MS);
+    } catch (error) {
+      if (generation !== this._talkGeneration) return;
+      this._talkEnd();
+      toast(this.host, talkMessage(error));
+    }
+  }
+
+  _talkEnd() {
+    if (!this._talking) return;
+    this._talking = false;
+    this._talkGeneration++;
+    clearTimeout(this._talkTimer);
+    this._tendTalk?.stop();
+    this._webrtc?.talk(false).catch(() => {});
+    this._renderTalk("idle");
+  }
+
+  _renderTalk(state) {
+    this.talkButton.dataset.state = state;
+    this.talkButton.setAttribute("aria-pressed", String(state !== "idle"));
   }
 
   _schedule() {
@@ -265,6 +405,9 @@ export class CameraView {
     this._liveLabel.textContent = this.live ? t("camera.stop_live") : t("camera.live");
     this._liveIcon.setAttribute("icon", this.live ? "mdi:image-outline" : "mdi:play");
     this.liveButton.setAttribute("aria-pressed", String(this.live));
+    this.talkButton.hidden = !this._canTalk;
+    this._talkLabel.textContent = t("camera.talk");
+    if (!this._talking) this._renderTalk("idle");
     this.expandButton.title = t("camera.expand");
     this.expandButton.setAttribute("aria-label", t("camera.expand"));
     this.expandButton.disabled = !this.stateObj;
@@ -278,4 +421,13 @@ export class CameraView {
       this._updated.textContent = t("camera.updated", { time: relativeTime(this._capturedAt, currentLocale()) });
     }
   }
+}
+
+/** What to tell the person when talking failed. */
+function talkMessage(error) {
+  const code = /** @type {any} */ (error)?.code;
+  if (code === "unsupported") return t("camera.microphone_unavailable");
+  if (code === "blocked") return t("camera.microphone_blocked");
+  const detail = /** @type {any} */ (error)?.detail;
+  return detail ? `${t("camera.talk_failed")} ${detail}` : t("camera.talk_failed");
 }

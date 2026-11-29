@@ -2,6 +2,9 @@
 // Block scope: a second load (module or classic script) must not redeclare classes.
 {
   class MyQLiveCard extends HTMLElement {
+    // TC cameras talk through their Speaker with the panel's microphone code (frontend/talk.js).
+    static loadTalk = () => import("/myq/talk.js");
+
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
@@ -66,6 +69,8 @@
       for (const key of ["microphone_on", "microphone_off"])
         if (config[key] && !/^button\.[a-z0-9_]+$/.test(config[key]))
           throw new Error("Microphone controls must be button entities");
+      if (config.speaker && !/^media_player\.[a-z0-9_]+$/.test(config.speaker))
+        throw new Error("The speaker must be a media player entity");
       if (this._current) this._stop();
       this._config = { ...config };
       this._buttons();
@@ -82,21 +87,25 @@
       document.removeEventListener("visibilitychange", this._onVisibility);
       this._stop();
     }
+    /** A TC camera talks through its speaker; a WebRTC camera needs both microphone buttons. */
+    _canTalk(config) {
+      return !!config?.speaker || (!!config?.microphone_on && !!config?.microphone_off);
+    }
     _buttons() {
       const current = this._current;
       this._startButton.disabled = !!current;
-      this._micButton.disabled = !!current || !this._config?.microphone_on || !this._config?.microphone_off;
+      this._micButton.disabled = !!current || !this._canTalk(this._config);
       this._stopButton.disabled = !current;
-      this._talkButton.disabled = !current?.ready || !current?.microphone;
+      this._talkButton.disabled = !current?.ready || !(current?.microphone || current?.tend);
       this._talkButton.setAttribute("aria-pressed", current?.pressed ? "true" : "false");
     }
 
     async _start(withMicrophone) {
       if (this._current || !this._config || !this._hass) return;
-      if (withMicrophone && (!this._config.microphone_on || !this._config.microphone_off)) return;
+      if (withMicrophone && !this._canTalk(this._config)) return;
       const current = {
         generation: ++this._generation, config: { ...this._config }, hass: this._hass,
-        microphone: null, peer: null, unsubscribe: null, session: null,
+        microphone: null, tend: null, peer: null, unsubscribe: null, session: null,
         candidates: [], remoteCandidates: [], ready: false, pressed: false,
         messages: Promise.resolve(),
       };
@@ -109,7 +118,15 @@
       const active = () => this._current === current;
       try {
         // Browser permission is requested only by this explicit user action.
-        if (withMicrophone) {
+        if (withMicrophone && current.config.speaker) {
+          // A TC camera hears the microphone through the integration, not this connection.
+          const { TendTalk } = await MyQLiveCard.loadTalk();
+          if (!active()) return;
+          const tend = new TendTalk(current.hass, current.config.speaker, () => this._talk(false));
+          current.tend = tend;
+          await tend.prepare();
+          if (!active()) { tend.close(); return; }
+        } else if (withMicrophone) {
           const microphone = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
           for (const track of microphone.getTracks()) track.enabled = false;
           if (!active()) { microphone.getTracks().forEach((track) => track.stop()); return; }
@@ -164,7 +181,7 @@
               current.ready = true;
               clearTimeout(current.startTimer);
               current.viewTimer = setTimeout(() => this._stop(), 600000);
-              this._status.textContent = current.microphone
+              this._status.textContent = current.microphone || current.tend
                 ? "Live. Hold to talk; release to mute. Microphone is off."
                 : "Live. Microphone is off.";
               this._buttons();
@@ -198,6 +215,7 @@
 
     async _talk(enabled) {
       const current = this._current;
+      if (current?.tend && current.ready) return this._talkTend(current, enabled);
       if (!current?.microphone || !current.ready) return;
       if (!enabled) {
         const wasPressed = current.pressed;
@@ -227,6 +245,33 @@
       } catch (_) { this._failure(current); }
     }
 
+    /** A TC camera's talk: a failure leaves the video playing. */
+    async _talkTend(current, enabled) {
+      if (!enabled) {
+        current.pressed = false;
+        clearTimeout(current.talkTimer);
+        current.tend.stop();
+        this._buttons();
+        this._status.textContent = "Live. Microphone is off.";
+        return;
+      }
+      if (current.pressed || document.hidden) return;
+      current.pressed = true;
+      this._buttons();
+      this._status.textContent = "Connecting to the camera's speaker…";
+      try {
+        const talking = await current.tend.start();
+        if (this._current !== current || !current.pressed || !talking) return;
+        current.talkTimer = setTimeout(() => this._talk(false), 30000);
+        this._status.textContent = "Microphone is on. Release to mute.";
+      } catch (error) {
+        if (this._current !== current) return;
+        current.pressed = false;
+        this._buttons();
+        this._status.textContent = `Could not talk through the camera. ${error?.detail ?? ""}`.trim();
+      }
+    }
+
     _failure(current) {
       if (this._current !== current) return;
       this._stop();
@@ -244,8 +289,9 @@
         for (const timer of [current.startTimer, current.talkTimer, current.viewTimer, current.graceTimer])
           clearTimeout(timer);
         current.microphone?.getTracks().forEach((track) => { track.enabled = false; track.stop(); });
+        current.tend?.close();
         current.peer?.close();
-        if (wasPressed) this._press(current, false).catch(() => {});
+        if (wasPressed && !current.tend) this._press(current, false).catch(() => {});
         // HA closes the native camera session when this offer subscription is removed.
         if (current.unsubscribe) Promise.resolve().then(current.unsubscribe).catch(() => {});
       }
@@ -275,8 +321,9 @@
       this.shadowRoot.replaceChildren();
       for (const [key, domain, label] of [
         ["entity", "camera", "Camera"],
-        ["microphone_on", "button", "Enable microphone button"],
-        ["microphone_off", "button", "Mute microphone button"],
+        ["microphone_on", "button", "Enable microphone button (WebRTC cameras)"],
+        ["microphone_off", "button", "Mute microphone button (WebRTC cameras)"],
+        ["speaker", "media_player", "Speaker (TC cameras)"],
       ]) {
         const selector = document.createElement("ha-selector");
         selector.hass = this._hass;

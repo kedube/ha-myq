@@ -70,7 +70,11 @@
     "unavailable": "Kamera utilgængeligt",
     "updated": "Opdateret {time}",
     "loading": "Indlæser billede…",
-    "live_failed": "Livevideo mislykkedes. Viser øjebliksbilleder."
+    "live_failed": "Livevideo mislykkedes. Viser øjebliksbilleder.",
+    "talk": "Hold for at tale",
+    "talk_failed": "Kunne ikke tale gennem kameraet.",
+    "microphone_blocked": "Giv dette websted lov til at bruge mikrofonen for at tale.",
+    "microphone_unavailable": "Tale kræver, at Home Assistant er åbnet via HTTPS."
   },
   "card": {
     "name": "MyQ-garageport",

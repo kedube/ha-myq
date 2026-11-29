@@ -163,7 +163,7 @@ The client in `api/`:
 | Management | `management.py`, `alerts.py`, `history.py` |
 | Cameras | `video.py` (REST, snapshots, wake-up), `camera_settings.py`, `camera_commands.py`, `recordings.py` |
 | Tend signaling | `tend.py` (Cxnet framing and the mode-12 session), `status.py` (the account's status connection, which TC live video also runs over), `live_controls.py` |
-| TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback and stored sounds) |
+| TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback, live talk and stored sounds) |
 | WebRTC live video | `kvs.py` (KVS signaling), `live.py` (aiortc relay to browsers) |
 
 Live video takes one of two paths in `camera.py`:
@@ -185,6 +185,22 @@ Live video takes one of two paths in `camera.py`:
   `RENEW_AFTER_SECONDS` is replaced the same way, each reader restarting at the
   new session's first keyframe. A live view's session also holds the camera's audio
   connection, which the speaker's talkback shares.
+- Talking from a browser to a TC camera runs over Home Assistant's websocket
+  (`live_talk.py`). A `myq/camera/talk` subscription names the camera's Speaker,
+  which opens a talk (`MyQCameraSpeaker.async_start_live_talk`). Its `ready`
+  event names a binary handler, and the browser sends its microphone as 16-bit
+  mono PCM at 16 kHz in binary messages led by that handler's byte. `LiveTalk`
+  encodes the audio as it arrives (`FrameEncoder`) and holds
+  `LIVE_HOLD_FRAMES` (120 ms, as the app) before sending a DATA every 20 ms. It
+  drops its oldest frames once `LIVE_MAX_FRAMES` behind. Ending the subscription
+  finishes the talk; `MAX_TALK_SECONDS` ends it by itself with an `ended` event.
+  The handler stays registered until the browser unsubscribes, so audio already on
+  its way is not logged as an error. In the browser, `frontend/talk.js` holds the
+  microphone code (`TendTalk`, with `talk-worklet.js` downsampling to 16 kHz) and
+  the WebRTC route's own view (`WebRtcView`). The live view card loads the same
+  module from `/myq/talk.js`. The panel payload's `talk` (cameras) and
+  `camera_talk` (doors) say how a camera talks, only for users who may control
+  the entities involved.
 - For an account with TC cameras, `CameraStatusMonitor` keeps one
   `TendConnection` signed in, in the client profile mode-9 video needs, as the
   app's ConnectionManager does. Status pushes arrive on it, and each live view

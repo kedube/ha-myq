@@ -10,11 +10,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.components.media_player import BrowseMedia, MediaPlayerEntityFeature
+from homeassistant.components.media_player import (
+    DATA_COMPONENT,
+    BrowseMedia,
+    MediaPlayerEntityFeature,
+)
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.myq.api.account_access import AccountAccess
-from custom_components.myq.api.errors import CannotConnect
+from custom_components.myq.api.errors import CannotConnect, CommandRejected
 from custom_components.myq.const import DOMAIN
 
 from .ha import MockConfigEntry
@@ -77,6 +81,17 @@ class FakeTalk:
         except asyncio.CancelledError:
             self.cancelled = True
             raise
+
+    # A live talk's steps (tend_audio.LiveTalk).
+    async def begin(self, codec):
+        self.codec, self.frames, self.ended = codec, [], False
+        self.streaming.set()
+
+    async def send_frame(self, sequence, frame):
+        self.frames.append(sequence)
+
+    async def end(self):
+        self.ended = True
 
     async def close(self):
         self.closed = True
@@ -394,3 +409,49 @@ async def test_camera_without_a_codec_list_talks_in_its_login_rows_codec(
     assert len(calls) == encodes and calls[0] == "opus"
     session = FakeSession.instances[0]
     session.close.assert_awaited_once()
+
+
+def microphone(seconds):
+    """16 kHz 16-bit mono microphone audio."""
+    return b"".join(
+        struct.pack("<h", int(8000 * math.sin(i / 10))) for i in range(int(seconds * 16000))
+    )
+
+
+async def test_a_live_talk_sends_the_microphone_until_it_is_finished(hass, speaker):
+    entity = hass.data[DATA_COMPONENT].get_entity(speaker.entity_id)
+    live, task = await entity.async_start_live_talk()
+    talk = FakeTalk.instances[0]
+    await talk.streaming.wait()
+    assert talk.codec == "opus" and talk.session is FakeSession.instances[0]
+    assert hass.states.get(speaker.entity_id).state == "playing"
+    live.feed(microphone(0.2))
+    live.finish()
+    await asyncio.wait_for(task, 2)
+    assert talk.frames == list(range(10)) and talk.ended and talk.closed
+    FakeSession.instances[0].close.assert_awaited_once()
+    await hass.async_block_till_done()
+    assert hass.states.get(speaker.entity_id).state == "idle"
+
+
+async def test_a_live_talk_replaces_what_is_playing(hass, speaker, aioclient_mock):
+    aioclient_mock.get(URL, content=wav())
+    await play(hass, speaker.entity_id, URL)
+    clip = FakeTalk.instances[0]
+    await clip.streaming.wait()
+    entity = hass.data[DATA_COMPONENT].get_entity(speaker.entity_id)
+    live, task = await entity.async_start_live_talk()
+    assert clip.cancelled and clip.closed
+    live.finish()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_a_live_talk_needs_a_camera_that_talks(hass, speaker):
+    entity = hass.data[DATA_COMPONENT].get_entity(speaker.entity_id)
+    speaker.coordinator.data.cameras[speaker.device.key]["cap"]["spk"]["talkback"] = False
+    with pytest.raises(CommandRejected, match="stored sounds"):
+        await entity.async_start_live_talk()
+    speaker.coordinator.data.account_access.clear()
+    with pytest.raises(CommandRejected, match="unavailable"):
+        await entity.async_start_live_talk()
+    assert FakeTalk.instances == []

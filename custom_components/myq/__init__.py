@@ -20,6 +20,7 @@ from .api.errors import MyQError
 from .api.tokens import Tokens
 from .const import CONF_TOKENS, DOMAIN, PANEL_OPTION_KEYS, PLATFORMS
 from .coordinator import MyQCoordinator
+from .live_talk import async_setup_live_talk
 from .panel import async_setup_panel
 from .services import async_register_services
 
@@ -33,6 +34,9 @@ CARD_FILE = Path(__file__).parent / "www" / "myq-live-card.js"
 LEGACY_CARD_URL = "/myq/live-card.js"
 # Versioned, so browsers may cache it until the next release changes the path.
 CARD_URL = f"/myq/{VERSION}/live-card.js"
+# The panel's microphone code, which the card loads when it talks through a TC camera.
+FRONTEND = Path(__file__).parent / "frontend"
+TALK_FILES = ("talk.js", "talk-worklet.js")
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -40,6 +44,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         [
             StaticPathConfig(LEGACY_CARD_URL, str(CARD_FILE), cache_headers=False),
             StaticPathConfig(CARD_URL, str(CARD_FILE), cache_headers=True),
+            *(
+                StaticPathConfig(f"/myq/{name}", str(FRONTEND / name), cache_headers=False)
+                for name in TALK_FILES
+            ),
         ]
     )
     if "frontend" in hass.config.components:
@@ -48,6 +56,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         add_extra_js_url(hass, CARD_URL)
     # Registered once, independent of entries; handlers require a loaded entry.
     async_register_services(hass)
+    async_setup_live_talk(hass)
     await async_setup_panel(hass)
     return True
 

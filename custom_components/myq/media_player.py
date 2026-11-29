@@ -7,6 +7,7 @@ connection. Playing something new stops what is playing.
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -28,6 +29,7 @@ from .api.associations import camera_opener
 from .api.errors import AuthenticationError, CommandRejected, MyQError
 from .api.models import Device
 from .api.tend_audio import (
+    LiveTalk,
     Talkback,
     can_talk,
     encode_audio,
@@ -176,9 +178,16 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
             data = await self._download(media_id)
             # Encoded before any session opens, so a file that is not audio fails at
             # once: in the codec the details list, else Opus until the camera says.
-            codec = talkback_codec(self.camera_details) or "opus"
-            frames = await self.hass.async_add_executor_job(encode_audio, data, codec)
-            await self._start_talk(device, data, frames, codec)
+            encoded = talkback_codec(self.camera_details) or "opus"
+            frames = await self.hass.async_add_executor_job(encode_audio, data, encoded)
+
+            async def clip(talk: Talkback, codec: str) -> tuple[None, Callable[[], Awaitable]]:
+                audio = frames
+                if codec != encoded:
+                    audio = await self.hass.async_add_executor_job(encode_audio, data, codec)
+                return None, lambda: talk.stream(audio, codec)
+
+            await self._start_talk(device, clip)
         except AuthenticationError as err:
             self.coordinator.config_entry.async_start_reauth(self.hass)
             raise myq_error(err) from err
@@ -242,11 +251,41 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
             finally:
                 await self.coordinator.async_release_live(session)
 
-    async def _start_talk(
-        self, device: Device, data: bytes, frames: list[bytes], encoded: str
-    ) -> None:
-        """Open the talk before returning, so a failure reaches the caller; send in a task."""
-        opened = asyncio.get_running_loop().create_future()
+    async def async_start_live_talk(self) -> tuple[LiveTalk, asyncio.Task]:
+        """Start talking from a microphone, as the app's push-to-talk: once the camera
+        listens, the talk takes the microphone's audio until it is finished.
+
+        Anything playing is stopped first. Returns the talk and the task sending it,
+        which ends once the talk is finished, stopped or fails.
+        """
+        device = self.device
+        if device is None or not self.available:
+            raise CommandRejected("The camera's speaker is unavailable")
+        if not _talks(device, self.camera_details):
+            raise CommandRejected("This camera can only play its stored sounds")
+        await self.async_media_stop()
+
+        async def live(talk: Talkback, codec: str) -> tuple[LiveTalk, Callable[[], Awaitable]]:
+            microphone = LiveTalk(talk, codec)
+            return microphone, microphone.run
+
+        try:
+            return await self._start_talk(device, live)
+        except AuthenticationError:
+            self.coordinator.config_entry.async_start_reauth(self.hass)
+            raise
+
+    async def _start_talk[T](
+        self,
+        device: Device,
+        prepare: Callable[[Talkback, str], Awaitable[tuple[T, Callable[[], Awaitable]]]],
+    ) -> tuple[T, asyncio.Task]:
+        """Open the talk before returning, so a failure reaches the caller; send in a task.
+
+        prepare() gets the open talk and its codec, and returns what the caller gets
+        back with the task, and what sends the audio.
+        """
+        opened: asyncio.Future[T] = asyncio.get_running_loop().create_future()
 
         async def run() -> None:
             try:
@@ -263,13 +302,9 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
                         )
                         if codec is None:
                             raise CommandRejected("The camera does not name a talkback codec")
-                        audio = frames
-                        if codec != encoded:
-                            audio = await self.hass.async_add_executor_job(
-                                encode_audio, data, codec
-                            )
-                        opened.set_result(None)
-                        await talk.stream(audio, codec)
+                        result, send = await prepare(talk, codec)
+                        opened.set_result(result)
+                        await send()
                     finally:
                         await talk.close()
             except BaseException as err:
@@ -287,10 +322,10 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
                     self._talk = None
                     self.async_write_ha_state()
 
-        self._talk = self.hass.async_create_task(run(), "MyQ camera talkback")
+        task = self._talk = self.hass.async_create_task(run(), "MyQ camera talkback")
         self.async_write_ha_state()
         try:
-            await opened
+            return await opened, task
         except asyncio.CancelledError:
             await self.async_media_stop()
             raise

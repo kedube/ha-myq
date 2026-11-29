@@ -70,7 +70,11 @@
     "unavailable": "Kamera nicht verfügbar",
     "updated": "Aktualisiert {time}",
     "loading": "Bild wird geladen…",
-    "live_failed": "Livevideo fehlgeschlagen. Es werden Momentaufnahmen angezeigt."
+    "live_failed": "Livevideo fehlgeschlagen. Es werden Momentaufnahmen angezeigt.",
+    "talk": "Zum Sprechen halten",
+    "talk_failed": "Sprechen über die Kamera fehlgeschlagen.",
+    "microphone_blocked": "Erlaube dieser Seite das Mikrofon, um zu sprechen.",
+    "microphone_unavailable": "Sprechen geht nur, wenn Home Assistant über HTTPS geöffnet ist."
   },
   "card": {
     "name": "MyQ-Garagentor",

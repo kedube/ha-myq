@@ -25,11 +25,22 @@
  */
 
 /**
+ * How a camera's live view talks: "tend" through the camera's Speaker (TC cameras), or "webrtc"
+ * with the view's own microphone, unmuted and muted by the camera's two microphone buttons.
+ * @typedef {object} TalkPayload
+ * @property {"tend" | "webrtc"} route
+ * @property {string} [speaker]
+ * @property {string} [microphone_on]
+ * @property {string} [microphone_off]
+ */
+
+/**
  * @typedef {object} DoorPayload
  * @property {string} device_id
  * @property {string} name
  * @property {string | null} model
  * @property {Record<string, string>} entities Entity IDs by role, such as cover, camera, and work_light.
+ * @property {TalkPayload} [camera_talk] How the door's camera talks, for a user who may.
  */
 
 /**
@@ -38,6 +49,7 @@
  * @property {string} name
  * @property {string | null} model
  * @property {string} entity_id
+ * @property {TalkPayload} [talk] How the camera talks, for a user who may.
  */
 
 /**

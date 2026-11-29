@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.myq.api import tend_legacy
+from custom_components.myq.api import tend_audio, tend_legacy
 from custom_components.myq.api.errors import CannotConnect, CommandRejected
 from custom_components.myq.api.tend_audio import (
+    FrameEncoder,
+    LiveTalk,
     Talkback,
     can_talk,
     data_message,
@@ -365,3 +367,86 @@ async def test_talk_learns_the_codec_from_the_cameras_own_sound(transports):
     transports["rtp"][0].on_audio(2, b"\xff" * 160, 1)
     assert await talk.heard_codec() == "g711"
     await talk.close()
+
+
+def pcm(seconds):
+    """16 kHz 16-bit mono microphone audio."""
+    return b"".join(
+        struct.pack("<h", int(8000 * math.sin(index / 10))) for index in range(int(seconds * 16000))
+    )
+
+
+@pytest.mark.parametrize(("codec", "size"), [("opus", None), ("g711", 160)])
+def test_microphone_audio_is_encoded_as_it_arrives(codec, size):
+    encoder = FrameEncoder(codec)
+    audio = pcm(1.0)
+    frames = []
+    # Pieces of any length; a partial frame waits for the next piece.
+    for offset in range(0, len(audio), 1234):
+        frames += encoder.encode(audio[offset : offset + 1234])
+    # G.711 is resampled to 8 kHz, which holds back a few samples.
+    assert 49 <= len(frames) <= 50
+    assert len({len(frame) for frame in frames}) == 1
+    if size is not None:
+        assert len(frames[0]) == size
+    assert encoder.encode(b"") == [] and encoder.encode(b"\x01") == []
+    with pytest.raises(CommandRejected, match="codec"):
+        FrameEncoder("speex")
+
+
+class RecordingTalk:
+    """The talk's steps, in order, without a camera."""
+
+    def __init__(self):
+        self.sent = []
+
+    async def begin(self, codec):
+        self.sent.append(("start", codec))
+
+    async def send_frame(self, sequence, frame):
+        self.sent.append(("data", sequence))
+
+    async def end(self):
+        self.sent.append(("stop",))
+
+
+async def test_live_talk_holds_120_ms_then_sends_every_frame_and_stops():
+    talk = RecordingTalk()
+    live = LiveTalk(talk, "g711")
+    task = asyncio.create_task(live.run(no_wait))
+    await asyncio.sleep(0)
+    live.feed(pcm(0.1))  # Five frames, not yet the app's 120 ms.
+    await asyncio.sleep(0.01)
+    assert talk.sent == [("start", "g711")]
+    live.feed(pcm(0.1))
+    await asyncio.sleep(0.01)
+    assert [step[0] for step in talk.sent].count("data") >= 6
+    live.feed(pcm(0.04))
+    live.finish()
+    live.feed(pcm(1.0))  # Nothing is taken once finishing.
+    await asyncio.wait_for(task, 1)
+    data = [step[1] for step in talk.sent if step[0] == "data"]
+    assert data == list(range(len(data))) and 11 <= len(data) <= 12
+    assert talk.sent[-1] == ("stop",)
+
+
+async def test_live_talk_that_falls_behind_drops_its_oldest_audio():
+    talk = RecordingTalk()
+    live = LiveTalk(talk, "opus")
+    live.feed(pcm(2.0))  # Nothing sends yet: the task has not started.
+    assert len(live._frames) == tend_audio.LIVE_MAX_FRAMES
+    assert live.dropped == 100 - tend_audio.LIVE_MAX_FRAMES
+    live.finish()
+    await asyncio.wait_for(live.run(no_wait), 1)
+    assert sum(step[0] == "data" for step in talk.sent) == tend_audio.LIVE_MAX_FRAMES
+
+
+async def test_cancelled_live_talk_still_sends_stop():
+    talk = RecordingTalk()
+    live = LiveTalk(talk, "opus")
+    task = asyncio.create_task(live.run())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert talk.sent == [("start", "opus"), ("stop",)]

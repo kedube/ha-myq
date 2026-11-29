@@ -1,5 +1,7 @@
 """The restored UI uses this integration's entities, camera links and HA permissions."""
 
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,7 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.myq.const import DOMAIN
-from custom_components.myq.panel import DATA_PANEL, STORAGE_KEY, MyQPanel
+from custom_components.myq.panel import DATA_PANEL, STORAGE_KEY, MyQPanel, _talk
 
 from .ha import MockConfigEntry, registry_device
 from .test_home_assistant import setup
@@ -70,6 +72,8 @@ async def test_inventory_maps_current_entities_and_associated_camera(hass, inven
     assert payload["accounts"] == [
         {"entry_id": entry.entry_id, "title": entry.title, "state": "loaded"}
     ]
+    # This camera has neither a speaker nor live video, so it cannot talk.
+    assert "camera_talk" not in payload["doors"][0]
 
     # Renames and disabled entities are read from the registry, not guessed from names.
     registry.async_update_entity(entities["cover"], new_entity_id="cover.renamed_door")
@@ -208,3 +212,40 @@ async def test_read_only_user_can_view_but_cannot_edit(
     ):
         response, _ = await call(client, message)
         assert response["error"]["code"] == "unauthorized"
+
+
+def test_a_camera_talks_the_way_its_live_video_runs(camera_device, camera_details):
+    entities = {
+        "camera": "camera.garage",
+        "speaker": "media_player.garage_speaker",
+        "camera_control_talkback_on": "button.garage_talk",
+        "camera_control_talkback_off": "button.garage_mute",
+    }
+    details = {**camera_details, "alias": "owner:camera"}
+    details["cap"] = {**details["cap"], "spk": {"talkback": True}}
+
+    def entry(device, details):
+        data = SimpleNamespace(devices={device.key: device}, cameras={device.key: details})
+        return SimpleNamespace(runtime_data=SimpleNamespace(data=data))
+
+    tc = replace(camera_device, serial="TC-TEST-CAMERA")
+    assert _talk(entry(tc, details), {tc.key}, entities, None) == {
+        "route": "tend",
+        "speaker": "media_player.garage_speaker",
+    }
+    # Only for a user who may control the camera and what talks through it.
+    assert _talk(entry(tc, details), {tc.key}, entities, lambda e: "speaker" not in e) is None
+    without_speaker = {key: value for key, value in entities.items() if key != "speaker"}
+    assert _talk(entry(tc, details), {tc.key}, without_speaker, None) is None
+
+    kvs = {**details, "cap": {**details["cap"], "cam": {"kvsWebRTC": True}}}
+    assert _talk(entry(camera_device, kvs), {camera_device.key}, entities, None) == {
+        "route": "webrtc",
+        "microphone_on": "button.garage_talk",
+        "microphone_off": "button.garage_mute",
+    }
+    no_mute = lambda entity_id: "mute" not in entity_id  # noqa: E731
+    assert _talk(entry(camera_device, kvs), {camera_device.key}, entities, no_mute) is None
+    # A camera without live video, or an entry that is not loaded, does not talk.
+    assert _talk(entry(camera_device, details), {camera_device.key}, entities, None) is None
+    assert _talk(SimpleNamespace(), {tc.key}, entities, None) is None

@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Live video in the sidebar panel and MyQ door cards has a **Hold to talk**
+  button, as the MyQ app's push-to-talk. TC cameras hear the browser's
+  microphone through their Speaker, over the live view's audio connection.
+  Cameras on the WebRTC route play in a view of the panel's own, which sends the
+  microphone and unmutes it with the camera's microphone buttons. Each talk ends
+  on release or after 30 seconds. The button appears only for users allowed to
+  control the camera.
+- The MyQ live view card talks through TC cameras too: choose the camera's
+  speaker in the card editor (`speaker`).
+
 ## [0.37] - 2026-11-29
 
 ### Added

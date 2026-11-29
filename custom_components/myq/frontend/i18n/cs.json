@@ -78,7 +78,11 @@
     "unavailable": "Kamera nedostupná",
     "updated": "Aktualizováno {time}",
     "loading": "Načítání obrázku…",
-    "live_failed": "Živé video se nezdařilo. Zobrazují se snímky."
+    "live_failed": "Živé video se nezdařilo. Zobrazují se snímky.",
+    "talk": "Podržte a mluvte",
+    "talk_failed": "Mluvit přes kameru se nepodařilo.",
+    "microphone_blocked": "Chcete-li mluvit, povolte tomuto webu používat mikrofon.",
+    "microphone_unavailable": "Mluvení vyžaduje Home Assistant otevřený přes HTTPS."
   },
   "card": {
     "name": "Garážová vrata MyQ",

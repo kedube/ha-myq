@@ -101,7 +101,10 @@ def test_ha_install_zip_excludes_desktop_modules(tmp_path):
         "frontend/myq-panel.js",
         "frontend/myq-card.js",
         "frontend/door-scene.js",
+        "frontend/talk.js",
+        "frontend/talk-worklet.js",
         "frontend/i18n/en.json",
+        "live_talk.py",
     } <= names
     assert not names & DESKTOP_ONLY
     assert {

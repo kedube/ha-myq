@@ -180,6 +180,11 @@ button:focus-visible, input:focus-visible, label:focus-within:has(input[type="co
 }
 .glass-button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.94); color: #1b1c1e; }
 .glass-button:disabled { opacity: 0.5; cursor: default; }
+/* Held to talk: no text selection or scrolling while pressed; red while the camera listens. */
+.glass-button.talk { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.glass-button.talk[data-state="connecting"] { background: rgba(255, 255, 255, 0.94); color: #1b1c1e; animation: talk-wait 1s ease-in-out infinite; }
+.glass-button.talk[data-state="talking"] { background: var(--myq-error); color: #fff; }
+@keyframes talk-wait { 50% { opacity: 0.6; } }
 
 .offline {
   position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center;

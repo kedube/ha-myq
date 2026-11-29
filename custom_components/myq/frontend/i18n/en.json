@@ -70,7 +70,11 @@
     "unavailable": "Camera unavailable",
     "updated": "Updated {time}",
     "loading": "Loading image…",
-    "live_failed": "Live video failed. Showing snapshots."
+    "live_failed": "Live video failed. Showing snapshots.",
+    "talk": "Hold to talk",
+    "talk_failed": "Couldn't talk through the camera.",
+    "microphone_blocked": "Allow this site to use the microphone to talk.",
+    "microphone_unavailable": "Talking needs Home Assistant opened over HTTPS."
   },
   "card": {
     "name": "MyQ garage door",

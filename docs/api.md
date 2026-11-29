@@ -1077,6 +1077,10 @@ alias; the stream id is the decimal epoch milliseconds at the start of the talk.
 | 8, STOP | Four zero bytes |
 
 A talk is START, a 20 ms pause, one DATA every 20 ms in real time, then STOP.
+The app's push-to-talk records the microphone at the codec's rate (16 kHz for
+Opus, 8 kHz for G.711) and buffers 120 ms of it before sending. It sends on
+whichever connection the live view's audio uses: direct, relay or the TLS
+channel.
 Opus is 16 kHz mono in 20 ms frames, VOIP application, complexity 1, at a
 constant bit rate (libopus' default for these settings, about 19 kbit/s).
 G.711 µ-law is 8 kHz mono in 20 ms frames.

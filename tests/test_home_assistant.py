@@ -644,6 +644,11 @@ async def test_live_card_is_auto_loaded_from_a_cacheable_versioned_url(
     assert "max-age" in versioned.headers.get("Cache-Control", "")
     assert "max-age" not in legacy.headers.get("Cache-Control", "")  # Manual resources stay fresh.
     assert await versioned.text() == await legacy.text()
+    # The card talks through TC cameras with the panel's own microphone code.
+    for name in ("talk.js", "talk-worklet.js"):
+        response = await client.get(f"/myq/{name}")
+        assert response.status == 200
+        assert "max-age" not in response.headers.get("Cache-Control", "")
     await hass.config_entries.async_unload(entry.entry_id)
 
 

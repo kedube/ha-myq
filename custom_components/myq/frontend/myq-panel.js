@@ -70,6 +70,7 @@ class CameraCard {
 
   setCamera(camera) {
     this.camera.setEntity(camera.entity_id);
+    this.camera.setTalk(camera.talk);
     this.name.textContent = camera.name;
     this.subtitle.textContent = camera.model ?? "";
   }
