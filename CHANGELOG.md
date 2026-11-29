@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.36] - 2026-11-29
+
 ### Changed
 
 - When a TC camera ends its live stream after streaming for at least a minute,
