@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics list how long the picture stood still at each of the
+  latest renewals (`renewal_gaps`): from the last video before the camera
+  stopped to the first video of the new session.
+
 ## [0.36] - 2026-11-29
 
 ### Changed

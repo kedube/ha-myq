@@ -232,6 +232,11 @@ class TendSource:
         # Diagnostics: counts and the integration's own error text only.
         self.sessions = 0
         self.sessions_renewed = 0  # Replaced while their readers waited, the camera stopped.
+        # Seconds from the last video before each renewal to the first after, the latest
+        # first: how long players saw the picture stand still.
+        self.renewal_gaps: list[float] = []
+        self._last_video_at = 0.0
+        self._renewing_from: float | None = None
         self.records = 0
         self.unframed = 0
         self.keyframes = 0
@@ -281,6 +286,7 @@ class TendSource:
             "readers": len(self._readers),
             "sessions_started": self.sessions,
             "sessions_renewed": self.sessions_renewed,
+            "renewal_gaps": list(self.renewal_gaps),
             # "idle", "stopped", or why the session ended by itself.
             "session_ends": dict(self.session_ends),
             "recent_sessions": [dict(ended) for ended in self.recent_sessions],
@@ -528,9 +534,15 @@ class TendSource:
         still on its way; until it arrives, each record brings the silence since the
         last one.
         """
+        now = time.monotonic()
         if not self._video_came.is_set():
             self._video_came.set()
-            self.first_video_after = round(time.monotonic() - self._asked, 1)
+            self.first_video_after = round(now - self._asked, 1)
+            if self._renewing_from is not None:
+                gap = round(max(0.0, now - self._renewing_from), 1)
+                self.renewal_gaps = [gap, *self.renewal_gaps][:RECENT_SESSIONS]
+                self._renewing_from = None
+        self._last_video_at = now
         units = nal_units(record)
         if not units:
             self.unframed += 1
@@ -669,6 +681,7 @@ class TendSource:
             _LOGGER.debug("Camera session replaced: %s", reason)
             if reason != NO_VIDEO:
                 self.sessions_renewed += 1
+                self._renewing_from = self._last_video_at
                 for reader in self._readers:
                     reader.started = False
             self._replaced = True
@@ -680,6 +693,7 @@ class TendSource:
         """A replacement that could not start ends the readers left waiting for it."""
         if start.cancelled() or start.exception() is not None:
             self._replaced = False
+            self._renewing_from = None
             for reader in self._readers:
                 reader.end()
 

@@ -310,6 +310,8 @@ async def test_a_camera_that_stops_after_streaming_is_renewed_while_readers_wait
         assert served.readers == 1 and camera.stopped == []
     status = served.status()
     assert status["sessions_renewed"] == 1 and status["sessions_started"] == 2
+    (gap,) = status["renewal_gaps"]  # From the last video before to the first after.
+    assert 0 <= gap < 2
     assert status["session_ends"]["Tend camera stopped sending video"] == 1
 
 
@@ -785,6 +787,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "readers": 0,
         "sessions_started": 0,
         "sessions_renewed": 0,
+        "renewal_gaps": [],
         "session_ends": {},
         "recent_sessions": [],
         "start_failures": {},

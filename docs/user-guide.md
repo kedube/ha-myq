@@ -269,7 +269,8 @@ the load on the Home Assistant host is small.
   Each player goes on from the new session's first keyframe, so a recording or
   Frigate sees a short pause instead of the stream ending. `sessions_renewed`
   counts these; `session_ends` counts each as `Tend camera stopped sending
-  video`.
+  video`. `renewal_gaps` lists the latest 8 pauses in seconds, the latest first:
+  from the last video before each renewal to the first video after it.
 - A start that loses its connection to MyQ's camera service, or times out on
   it, is tried again once straight away, so the player keeps waiting. The
   reason names where it failed. For a sign-in, it also names the step it
