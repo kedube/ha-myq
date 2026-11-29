@@ -518,7 +518,9 @@ installation and Bluetooth-only lock operations are done in the MyQ app.
 ## Diagnostics and privacy
 
 - **Diagnostics** (the device or integration's **Download diagnostics**) show
-  device types, reported status, account roles, camera routes, each camera's
+  device types, reported status, when MyQ last saw each device go online or
+  offline (`online_changed_at`, in UTC, or `unrecognised` if MyQ sends
+  something other than a time), account roles, camera routes, each camera's
   power state (online, sleep mode and interval, battery, hardware model; a sleep
   mode the integration does not recognise is shown as the camera sent it), its
   speaker capabilities (talkback, codecs, stored sounds, and whether it has a

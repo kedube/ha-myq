@@ -1,10 +1,30 @@
 """Allowlisted diagnostics exclude identifiers, tokens, media, and arbitrary payloads."""
 
+from datetime import UTC, datetime
+
 from .api.associations import wifi_gdo_pairs
 from .api.tend_audio import speaker_summary
 from .api.video import override_modes, power_summary
 from .camera import _live_route
 from .media_player import has_speaker
+
+
+def changed_at(value: object) -> str | None:
+    """When MyQ last saw a device go online or offline, in UTC to the second.
+
+    Only a time is kept: anything else MyQ sends there is shown as "unrecognised".
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 40:
+        return "unrecognised"
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return "unrecognised"
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.isoformat(timespec="seconds")
 
 
 async def async_get_config_entry_diagnostics(hass, entry):
@@ -67,6 +87,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
                 "device_type": device.device_type,
                 "family": device.family,
                 "online": device.online,
+                # MyQ's time of its last online change: a reconnection shows here.
+                "online_changed_at": changed_at(device.state.get("online_change_time")),
                 "door_state": device.door_state,
                 "state_fields": sorted(device.state),
                 "parent_link_fields": [

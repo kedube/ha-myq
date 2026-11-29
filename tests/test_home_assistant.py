@@ -22,7 +22,7 @@ from custom_components.myq.api.models import Device
 from custom_components.myq.api.tokens import REVOCATION_URL, Tokens
 from custom_components.myq.const import DOMAIN
 from custom_components.myq.coordinator import Snapshot
-from custom_components.myq.diagnostics import async_get_config_entry_diagnostics
+from custom_components.myq.diagnostics import async_get_config_entry_diagnostics, changed_at
 
 from .conftest import json_response
 from .ha import MockConfigEntry
@@ -117,6 +117,25 @@ async def test_diagnostics_exclude_personal_data(
         "test-refresh",
     ]
     assert [value for value in identifying if value in text] == []
+
+
+async def test_diagnostics_show_when_a_device_last_went_online_or_offline(
+    hass, entry, door_payload, camera_device, camera_details
+):
+    door_payload["state"]["online_change_time"] = "2026-11-28T22:09:12.8770000-05:00"
+    door = Device.parse("test-account", door_payload)
+    await setup(hass, entry, door, camera_device, camera_details)
+    rows = (await async_get_config_entry_diagnostics(hass, entry))["devices"]
+    assert rows[0]["online_changed_at"] == "2026-11-29T03:09:12+00:00"
+
+
+def test_an_online_change_time_is_kept_only_as_a_time():
+    assert changed_at(None) is None
+    assert changed_at("2026-11-29T03:09:12Z") == "2026-11-29T03:09:12+00:00"
+    assert changed_at("2026-11-29T03:09:12") == "2026-11-29T03:09:12"  # No zone given.
+    assert changed_at("TEST-GATEWAY-9") == "unrecognised"
+    assert changed_at(1764385752) == "unrecognised"
+    assert changed_at("x" * 41) == "unrecognised"
 
 
 async def test_device_settings_platform_hooks_and_services(
