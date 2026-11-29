@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.39] - 2026-11-29
+
 ### Fixed
 
 - Stopping or restarting Home Assistant signs out of MyQ's camera service, after
