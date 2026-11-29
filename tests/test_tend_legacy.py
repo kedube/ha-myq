@@ -572,7 +572,12 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
             b"start-video-receive|owner|0|",
             b"modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|",
         ]
-        assert legacy.session.transport == {
+        transport = legacy.session.transport
+        # The camera's four acceptances, the latest first, by command word alone.
+        heard = transport.pop("camera_messages")
+        assert [message["message"] for message in heard] == ["accept-video-receive"] * 4
+        assert all(message["at"].endswith("+00:00") for message in heard)
+        assert transport == {
             "signaling": "own",
             "video_mode": 0,
             "modes_tried": [9, 9, 10, 0],
@@ -823,6 +828,25 @@ async def test_a_broken_connection_says_where_the_start_failed(monkeypatch):
     with pytest.raises(SignalingFailed) as failed:
         await later.start("owner:camera", "token")
     assert str(failed.value) == "Tend legacy video failed while starting video (TimeoutError)"
+
+
+def test_messages_naming_the_camera_are_kept_by_command_word_alone():
+    session = LegacyTendSession()
+    session._device_alias, session._video_alias = "owner:camera", "owner"
+    session._note(b"status|owner:camera|online=0|")
+    session._note(b"status|owner:other|online=0|")  # Another camera's.
+    session._note(b"stop-video-send|owner|9|")
+    session._note(b"Odd Word|owner|")  # Not a command word: named only as other.
+    session._note(b"no-target")
+    assert [message["message"] for message in session.camera_messages] == [
+        "other",
+        "stop-video-send",
+        "status",
+    ]
+    for _ in range(tend_legacy.RECENT_MESSAGES + 3):
+        session._note(b"status|owner:camera|")
+    assert len(session.camera_messages) == tend_legacy.RECENT_MESSAGES
+    assert "owner" not in str(session.camera_messages)
 
 
 async def test_a_view_signing_in_for_itself_says_which_step_stalled(monkeypatch):

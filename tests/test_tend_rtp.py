@@ -280,6 +280,19 @@ def test_each_camera_report_is_answered_with_a_keepalive_on_the_media_port():
     assert len(sent(media)) == 1
 
 
+def test_camera_reports_are_counted_with_the_time_since_the_latest(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
+    receiver, _ = streaming_receiver()
+    control = receiver._ports[1]
+    assert (receiver.reports, receiver.report_age) == (0, None)
+    sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
+    receiver._receive(control, sender_report, CAMERA)
+    clock[0] += 31.5
+    receiver._receive(control, b"\x00\x01\x02\x03", CAMERA)  # Not a report.
+    assert (receiver.reports, receiver.report_age) == (1, 31.5)
+
+
 def test_the_rtp_header_is_a_fixed_twelve_bytes_whatever_its_flag_bits_say():
     receiver, records, _ = prepared_receiver(key=b"")
     # Extension, padding and CSRC bits set: clients that work ignore all three.

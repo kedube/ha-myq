@@ -267,6 +267,10 @@ class TendRtp:
         self.abandoned = 0
         self.resend_requests = 0
         self.recovered = 0
+        # Reports (RTCP) from the camera, and when the latest came: whether the camera
+        # was still there once its video stopped.
+        self.reports = 0
+        self._report_at = 0.0
         self._datagrams_at_video = 0  # Media datagrams taken as of the latest video.
         # Sending (talkback): RTP sequence, the first send's time, the datagram message id.
         self._send_sequence = secrets.randbits(16)
@@ -276,6 +280,13 @@ class TendRtp:
     @property
     def ended(self) -> bool:
         return self._ended.is_set()
+
+    @property
+    def report_age(self) -> float | None:
+        """Seconds since the camera's latest report; None before its first."""
+        if not self.reports:
+            return None
+        return round(max(0.0, time.monotonic() - self._report_at), 1)
 
     @property
     def lost(self) -> int:
@@ -713,6 +724,8 @@ class TendRtp:
                 self._sender_report_at = time.monotonic()
             offset += size
         if reported:
+            self.reports += 1
+            self._report_at = time.monotonic()
             self._keep_alive()
 
     def _report(self) -> bytes | None:

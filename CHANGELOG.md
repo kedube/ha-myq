@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics show whether the camera was still there once its
+  video stopped: how many stream reports it sent (`camera_reports`) and how long
+  ago the latest came (`camera_report_age`). They also show the latest messages
+  MyQ's service sent naming the camera (`camera_messages`), by time and command
+  word alone. Each ended session in `recent_sessions` keeps both.
+
 ## [0.32] - 2026-11-29
 
 ### Added

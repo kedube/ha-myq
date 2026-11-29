@@ -223,6 +223,13 @@ the load on the Home Assistant host is small.
   which go unanswered. `camera_datagrams` counts the video pieces that came at
   all, and `unknown_address_datagrams` those from an address never given for
   the camera, which are dropped.
+  `camera_reports` counts the reports the camera sends about its stream every
+  few seconds. `camera_report_age` is the number of seconds since the latest
+  one, so a session whose video stopped shows whether the camera was still
+  reporting.
+  `transport.camera_messages` lists the latest 10 messages MyQ's service sent
+  naming the camera, the latest first: when each came (UTC) and its command
+  word alone (`other` for anything else).
   `unplayable_keyframes` counts keyframes that came before the picture's
   settings (its parameter sets), so no player could start from them. These are
   the diagnostics file's, not attributes of the camera entity.
@@ -238,8 +245,9 @@ the load on the Home Assistant host is small.
   came for 30 seconds; `Tend camera video arrived but could not be read` means
   the video kept coming but none of it could be read. `recent_sessions` keeps
   the latest 8 sessions, the latest first, after they are gone: when each ended
-  (UTC), its route, packet counts, length in seconds, start times, and how many
-  video records and keyframes it served or could not.
+  (UTC), its route, packet counts, length in seconds, start times, how many
+  video records and keyframes it served or could not, the camera's reports and
+  the messages naming the camera (`camera_messages`).
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.

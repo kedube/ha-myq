@@ -314,8 +314,12 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
             "datagrams": 55,
             "other_address_setup": 4,
             "unknown_address": 6,
+            "reports": 9,
+            "report_age": 31.5,
         }
         camera.sessions[0].media = type("Media", (), media)
+        heard = [{"at": "2026-11-29T03:00:02+00:00", "message": "status"}]
+        camera.sessions[0].camera_messages = heard
         camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
         async with asyncio.timeout(2):
             await response.content.read()
@@ -347,6 +351,9 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         "other_address_datagrams": 7,
         "other_address_setup": 4,
         "unknown_address_datagrams": 6,
+        "camera_reports": 9,
+        "camera_report_age": 31.5,
+        "camera_messages": heard,
     }
     # The next session counts from its own start, and closes when nobody is watching.
     served._retry_at = 0
@@ -783,6 +790,8 @@ async def test_status_reports_counts_and_no_addresses(source):
         "other_address_datagrams": None,
         "other_address_setup": None,
         "unknown_address_datagrams": None,
+        "camera_reports": None,
+        "camera_report_age": None,
         "transport": None,
         "last_error": None,
     }

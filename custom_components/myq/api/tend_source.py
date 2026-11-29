@@ -125,6 +125,10 @@ def _media_counts(media: Any) -> dict[str, Any]:
         # way was confirmed; and datagrams from addresses never announced for it.
         "other_address_setup": getattr(media, "other_address_setup", None),
         "unknown_address_datagrams": getattr(media, "unknown_address", None),
+        # Reports the camera sent, and seconds since its latest: whether the camera was
+        # still there once its video stopped.
+        "camera_reports": getattr(media, "reports", None),
+        "camera_report_age": getattr(media, "report_age", None),
     }
 
 
@@ -672,6 +676,8 @@ class TendSource:
             "start_seconds": self.start_seconds,
             "first_video_after": self.first_video_after,
             **_media_counts(getattr(session, "media", None)),
+            # What MyQ's service said about the camera meanwhile: when, and the command.
+            "camera_messages": getattr(session, "camera_messages", None),
         }
         self.recent_sessions = [summary, *self.recent_sessions][:RECENT_SESSIONS]
         if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:

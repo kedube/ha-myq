@@ -25,6 +25,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from .errors import (
@@ -63,6 +64,8 @@ CHANNEL_MODE = 0
 RTP_MODES = frozenset({8, 9, 10, 11})
 _CODEC = re.compile(r"[A-Za-z0-9_.-]{1,24}")
 _STATUS = (b"status|", b"device-info|", b"spydonk-device-info|", b"ptz-status|")
+_VERB = re.compile(rb"[a-z][a-z0-9-]{0,39}")
+RECENT_MESSAGES = 10  # Messages naming a view's camera kept for diagnostics.
 
 
 def _camera_row(
@@ -388,6 +391,9 @@ class LegacyTendSession(TendSession):
         self._tried: list[int] = []
         # How each video mode tried turned out, in order: no addresses.
         self._results: list[str] = []
+        # The latest messages naming the camera, the latest first: when (UTC) and the
+        # command word alone, for diagnostics.
+        self._heard: list[dict[str, str]] = []
         self.on_video: Callable[[bytes], None] | None = None
         self.on_audio: AudioCallback | None = None
         # Open the camera's audio connection along with its video, as a live view does.
@@ -416,6 +422,22 @@ class LegacyTendSession(TendSession):
         )
 
     @property
+    def camera_messages(self) -> list[dict[str, str]]:
+        return [dict(message) for message in self._heard]
+
+    def _note(self, text: bytes) -> None:
+        """Keep the command word of a message naming this camera, and when it came."""
+        verb, _, rest = text.partition(b"|")
+        target = rest.partition(b"|")[0].decode("utf-8", "replace")
+        if not target or target not in {self._device_alias, self._video_alias}:
+            return
+        heard = {
+            "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "message": verb.decode("ascii") if _VERB.fullmatch(verb) else "other",
+        }
+        self._heard = [heard, *self._heard][:RECENT_MESSAGES]
+
+    @property
     def _video_channel(self) -> tuple[str, int] | None:
         return self._connection.video_channel if self._connection is not None else None
 
@@ -437,6 +459,7 @@ class LegacyTendSession(TendSession):
             "video_mode": self._video_mode if self._media is not None else None,
             "modes_tried": list(self._tried),
             "mode_results": list(self._results),
+            "camera_messages": self.camera_messages,
             "modes_skipped": sorted(self.skip_modes),
             "camera_lists_rtp": self._row.get("RTP") == "1",
             "camera_lists_rtp11": self._row.get("RTP11") == "1",
@@ -505,6 +528,7 @@ class LegacyTendSession(TendSession):
         camera of the account shares, is this view's only while it has a request out,
         or while the connection is its own.
         """
+        self._note(text)
         if text.startswith(b"accept-video-receive|"):
             self._accepted(self._offer, self._video_mode, frame, text)
         elif text.startswith(b"accept-audio-receive|"):
