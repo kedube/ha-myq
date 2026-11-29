@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.34] - 2026-11-29
+
 ### Added
 
 - The diagnostics show when MyQ last saw each device go online or offline
