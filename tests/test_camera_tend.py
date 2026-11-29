@@ -268,6 +268,24 @@ async def test_live_video_runs_over_the_accounts_status_connection(
             monitor.pause.assert_not_awaited()
 
 
+async def test_the_status_connection_starts_though_a_view_opened_first(hass, tend_camera):
+    """Frigate opens its stream as soon as the camera exists, before setup has started
+    the status connection; live views run over that connection, so it starts anyway."""
+    coordinator = tend_camera.camera.coordinator
+    monitor = coordinator.status_monitor
+    await coordinator.async_suspend_status()
+    monitor.start.reset_mock()
+    view = object()
+    await coordinator.async_acquire_live(view)
+    await coordinator.async_start_status()
+    monitor.start.assert_awaited_once()
+    # Its pushes for the account's cameras still count while the view is open.
+    with patch.object(coordinator, "request_camera_refresh") as refresh:
+        coordinator._status_changed("owner:camera")
+    refresh.assert_called_once()
+    await coordinator.async_release_live(view)
+
+
 async def test_live_video_signs_in_on_its_own_when_the_shared_connection_cannot_open(
     hass, tend_camera, socket_enabled
 ):

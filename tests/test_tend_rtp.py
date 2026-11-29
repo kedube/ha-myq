@@ -535,6 +535,36 @@ async def test_silence_ends_the_receiver_and_reports_why(monkeypatch):
     assert len(ended) == 1  # A deliberate close is not reported as a failure.
 
 
+@pytest.mark.parametrize(("still_reporting", "ends_after"), [(False, 8), (True, 32)])
+async def test_a_camera_that_stops_reporting_too_has_ended_its_stream(
+    monkeypatch, still_reporting, ends_after
+):
+    """As the app does: with neither video nor reports for six seconds the camera is
+    gone. While it still reports, its video gets the full FRAME_TIMEOUT."""
+    clock = [100.0]
+    monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
+    receiver, _, ended = prepared_receiver(key=b"", confirmed=True)
+    for port in receiver._ports:
+        port.peer = CAMERA
+    control = receiver._ports[1]
+    sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
+    receiver._receive(control, sender_report, CAMERA)
+    receiver._last_video_at = clock[0]
+    original = asyncio.sleep
+
+    async def sleep(seconds):
+        clock[0] += seconds
+        if still_reporting:
+            receiver._receive(control, sender_report, CAMERA)
+        await original(0)
+
+    monkeypatch.setattr(tend_rtp.asyncio, "sleep", sleep)
+    await receiver._maintain()
+    assert [str(error) for error in ended] == ["Tend camera stopped sending video"]
+    assert clock[0] - 100.0 == ends_after
+    await receiver.close()
+
+
 async def test_video_that_keeps_arriving_unreadable_ends_with_its_own_reason(monkeypatch):
     receiver, records, ended = prepared_receiver(confirmed=True)
     media = receiver._ports[0]

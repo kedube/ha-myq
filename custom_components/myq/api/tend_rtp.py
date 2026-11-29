@@ -41,6 +41,10 @@ from .errors import CannotConnect, ProtocolError
 
 CONNECT_TIMEOUT = 8.0
 FRAME_TIMEOUT = 30.0
+# A camera that has reported and then sends neither reports nor video for this long
+# has ended its stream: the app's library ends the connection after two 3-second
+# periods without a report.
+REPORT_SILENCE = 6.0
 # Media from another of the camera's addresses is taken up only once the address that
 # confirmed the port has sent none for this long (_takes).
 PEER_SILENCE = 2.0
@@ -759,13 +763,23 @@ class TendRtp:
         """Receiver reports keep the camera sending; silence ends the receiver."""
         while not self._ended.is_set():
             await asyncio.sleep(2)
-            if self._watch_silence and time.monotonic() - self._last_video_at > FRAME_TIMEOUT:
+            now = time.monotonic()
+            quiet = now - self._last_video_at
+            if self._watch_silence and quiet > FRAME_TIMEOUT:
                 # More than a datagram a second since the last video: the camera kept
                 # sending, but none of it could be read.
                 if self.datagrams - self._datagrams_at_video > FRAME_TIMEOUT:
                     self._finish(CannotConnect("Tend camera video arrived but could not be read"))
                 else:
                     self._finish(CannotConnect("Tend camera stopped sending video"))
+                return
+            if (
+                self._watch_silence
+                and self.reports
+                and quiet > REPORT_SILENCE
+                and now - self._report_at > REPORT_SILENCE
+            ):
+                self._finish(CannotConnect("Tend camera stopped sending video"))
                 return
             report = self._report()
             if report is not None and len(self._ports) == 2:

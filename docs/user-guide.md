@@ -248,8 +248,9 @@ the load on the Home Assistant host is small.
   player shows a picture before that video arrives.
 - `session_ends` counts how camera sessions ended: `idle` (nobody was
   watching), `stopped` (turned off or stopped by Home Assistant), or the reason a
-  session ended by itself. `Tend camera stopped sending video` means nothing
-  came for 30 seconds; `Tend camera video arrived but could not be read` means
+  session ended by itself. `Tend camera stopped sending video` means no video
+  came for 30 seconds, or neither video nor the camera's reports for 6 seconds,
+  as the MyQ app judges a camera gone; `Tend camera video arrived but could not be read` means
   the video kept coming but none of it could be read. `recent_sessions` keeps
   the latest 8 sessions, the latest first, after they are gone: when each ended
   (UTC), its route, packet counts, length in seconds, start times, how many
@@ -262,6 +263,13 @@ the load on the Home Assistant host is small.
   with a new one straight away, while the player keeps waiting. If the new one
   brings none either, it ends as below. `session_ends` counts these as
   `The camera sent no video`.
+- Some cameras end a live stream on their own after several minutes. When the
+  camera stops sending after the session has streamed for at least a minute, a
+  new session is started straight away while players keep their connection.
+  Each player goes on from the new session's first keyframe, so a recording or
+  Frigate sees a short pause instead of the stream ending. `sessions_renewed`
+  counts these; `session_ends` counts each as `Tend camera stopped sending
+  video`.
 - A start that loses its connection to MyQ's camera service, or times out on
   it, is tried again once straight away, so the player keeps waiting. The
   reason names where it failed. For a sign-in, it also names the step it

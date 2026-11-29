@@ -53,6 +53,12 @@ KEYFRAME_SECONDS = 25
 # gets none, and the next one does.
 FIRST_VIDEO_SECONDS = 8
 NO_VIDEO = "The camera sent no video"
+# A session whose camera stops sending after streaming at least this long is replaced
+# at once while its readers wait on, each restarting at the new session's first
+# keyframe: some cameras end a live stream after several minutes and take the next
+# request straight away. A session that stops sooner ends as any other.
+RENEW_AFTER_SECONDS = 60
+CAMERA_STOPPED = "Tend camera stopped sending video"
 # Chunks one reader may fall behind before it restarts at a keyframe: about 15 seconds
 # of pictures (20 a second) and sound (50 a second).
 MAX_PENDING = 1024
@@ -225,6 +231,7 @@ class TendSource:
         self._replaced = False
         # Diagnostics: counts and the integration's own error text only.
         self.sessions = 0
+        self.sessions_renewed = 0  # Replaced while their readers waited, the camera stopped.
         self.records = 0
         self.unframed = 0
         self.keyframes = 0
@@ -273,6 +280,7 @@ class TendSource:
             "starting": self._start is not None,
             "readers": len(self._readers),
             "sessions_started": self.sessions,
+            "sessions_renewed": self.sessions_renewed,
             # "idle", "stopped", or why the session ended by itself.
             "session_ends": dict(self.session_ends),
             "recent_sessions": [dict(ended) for ended in self.recent_sessions],
@@ -627,7 +635,14 @@ class TendSource:
             if not ended.done():
                 ended.cancel()
         if message == NO_VIDEO:
-            await self._replace(session)
+            await self._replace(session, message)
+        elif (
+            message == CAMERA_STOPPED
+            and self._readers
+            and self._video_came.is_set()
+            and time.monotonic() - self._opened >= RENEW_AFTER_SECONDS
+        ):
+            await self._replace(session, message)
         elif self._session is session and not self._closed:
             # Players reconnect at once; the pause keeps a session that keeps ending
             # (a camera going offline, a second login elsewhere) from re-logging in
@@ -639,21 +654,27 @@ class TendSource:
                 if self._session is session:
                     await self._close_session(message, watcher=True)
 
-    async def _replace(self, session: VideoSession) -> None:
-        """Swap a session that sent no video for a new one, while its readers wait on.
+    async def _replace(self, session: VideoSession, reason: str) -> None:
+        """Swap a session for a new one, while its readers wait on.
 
-        They have been sent nothing yet, as a reader's stream begins at a keyframe, so
-        the new session is simply where their stream comes from. The new start is in
-        place before the old session closes: a player arriving meanwhile joins it.
+        Readers of a session that sent no video have been sent nothing yet, as a
+        reader's stream begins at a keyframe, so the new session is simply where their
+        stream comes from. Those of a session whose camera stopped each restart at the
+        new session's first keyframe (RENEW_AFTER_SECONDS). The new start is in place
+        before the old session closes: a player arriving meanwhile joins it.
         """
         async with self._session_lock:
             if self._session is not session or self._closed:
                 return
-            _LOGGER.debug("Camera session replaced: %s", NO_VIDEO)
+            _LOGGER.debug("Camera session replaced: %s", reason)
+            if reason != NO_VIDEO:
+                self.sessions_renewed += 1
+                for reader in self._readers:
+                    reader.started = False
             self._replaced = True
             start = self._start = asyncio.ensure_future(self._begin())
             start.add_done_callback(self._replacement_done)
-            await self._close_session(NO_VIDEO, watcher=True, keep_readers=True)
+            await self._close_session(reason, watcher=True, keep_readers=True)
 
     def _replacement_done(self, start: asyncio.Future[None]) -> None:
         """A replacement that could not start ends the readers left waiting for it."""

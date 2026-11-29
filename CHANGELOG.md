@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- When a TC camera ends its live stream after streaming for at least a minute,
+  a new session starts straight away while players keep their connection, so
+  Frigate or a recording sees a short pause instead of the stream ending. The
+  camera's diagnostics count these (`sessions_renewed`).
+- A camera that stops sending both video and its regular reports is noticed
+  after 6 seconds, as the MyQ app does, instead of 30.
+
+### Fixed
+
+- For an account with TC cameras, the connection kept signed in for camera
+  status, which live video runs over, now starts even when a live view opened
+  first, as Frigate's does at startup. Before, it did not start until every view
+  had closed. Meanwhile each view signed in for itself, and camera status
+  updates were ignored.
+
 ## [0.35] - 2026-11-29
 
 ### Added

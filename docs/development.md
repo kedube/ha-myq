@@ -181,12 +181,16 @@ Live video takes one of two paths in `camera.py`:
   last one leaves. A session that delivers no record within
   `FIRST_VIDEO_SECONDS` is closed and a new one started while its readers stay
   subscribed, once in a row; they have been sent nothing yet, as a reader's
-  stream begins at a keyframe. A live view's session also holds the camera's audio
+  stream begins at a keyframe. A session whose camera stops after streaming for
+  `RENEW_AFTER_SECONDS` is replaced the same way, each reader restarting at the
+  new session's first keyframe. A live view's session also holds the camera's audio
   connection, which the speaker's talkback shares.
 - For an account with TC cameras, `CameraStatusMonitor` keeps one
   `TendConnection` signed in, in the client profile mode-9 video needs, as the
   app's ConnectionManager does. Status pushes arrive on it, and each live view
-  and talk attaches a `LegacyTendSession` to it instead of signing in. Only one
+  and talk attaches a `LegacyTendSession` to it instead of signing in. Live views
+  never pause it, and it starts even when a view opened first (Frigate's, from
+  startup). Only one
   video or audio request is outstanding on it at a time, as the camera's answer
   can name only the account. A view that cannot get the connection within
   `LIVE_CONNECT_SECONDS` signs in with a connection of its own. Camera commands

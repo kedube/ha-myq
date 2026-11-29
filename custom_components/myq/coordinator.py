@@ -701,7 +701,9 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
 
     @callback
     def _status_changed(self, alias: str) -> None:
-        if not self._status_started or self._live_owners:
+        # While a view pauses the connection its pushes are stale; one that runs over
+        # it (TC cameras) leaves it open, and the other cameras' pushes still count.
+        if not self._status_started or (self._live_owners and not self.status_monitor.legacy_video):
             return
         for key, known in self._known_aliases.items():
             if known == alias:
@@ -766,7 +768,9 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def async_start_status(self) -> None:
         self._status_started = True
-        if not self._live_owners:
+        # Live views pause it only where they do not run over it: an account with TC
+        # cameras needs it most while a view (Frigate's, from startup) is open.
+        if self.status_monitor.legacy_video or not self._live_owners:
             await self.status_monitor.start()
 
     async def async_suspend_status(self) -> None:

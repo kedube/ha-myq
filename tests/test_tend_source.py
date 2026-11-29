@@ -288,6 +288,31 @@ async def test_camera_session_ending_closes_every_reader_and_pauses_restarts(sou
     assert len(camera.sessions) == 1
 
 
+async def test_a_camera_that_stops_after_streaming_is_renewed_while_readers_wait(
+    source, monkeypatch
+):
+    """Some cameras end a live stream after minutes and take the next request at once:
+    the reader keeps its connection and goes on from the new session's keyframe."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "RENEW_AFTER_SECONDS", 0)
+    url = await served.url()
+    async with http.get(url) as response:
+        camera.send(record(SPS, PPS, IDR))
+        await read(response, PACKET_SIZE)
+        camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
+        await until(lambda: len(camera.sessions) == 2 and served.session is camera.sessions[1])
+        camera.send(record(SLICE))  # Not where the reader can go on from.
+        camera.send(record(SPS, PPS, IDR))
+        data = b""
+        while IDR not in data:  # The keyframe follows the stream's tables.
+            data += await read(response, PACKET_SIZE)
+        assert SLICE not in data
+        assert served.readers == 1 and camera.stopped == []
+    status = served.status()
+    assert status["sessions_renewed"] == 1 and status["sessions_started"] == 2
+    assert status["session_ends"]["Tend camera stopped sending video"] == 1
+
+
 async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(source, monkeypatch):
     """A session's packet counts go with its media, so they are kept as it ends: a
     camera that keeps failing is otherwise seldom caught with a session open."""
@@ -759,6 +784,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "starting": False,
         "readers": 0,
         "sessions_started": 0,
+        "sessions_renewed": 0,
         "session_ends": {},
         "recent_sessions": [],
         "start_failures": {},
