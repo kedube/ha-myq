@@ -210,7 +210,8 @@ the load on the Home Assistant host is small.
 - Each video packet comes in pieces, which are put back in order. When a piece
   of a packet is missing once a later packet has begun, the integration asks
   the camera to send it again, as the MyQ app does, and the later packets wait
-  for it a moment: at most 0.4 seconds, or 8 packets. `resend_requests` counts
+  for it until 20 of them have begun (about a second of video), however long
+  that takes. `resend_requests` counts
   those requests, `recovered_packets` the packets completed that way, and
   `abandoned_packets` those given up with pieces still missing.
   `late_datagrams` counts pieces that came again or too late, and

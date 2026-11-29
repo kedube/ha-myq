@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- A TC camera's live video drops fewer frames. A frame whose pieces are slow to
+  arrive, or are being sent again, is now waited for until 20 later frames have
+  begun (about a second of video), as in the MyQ app. Before, it was given up
+  after 0.4 seconds or 8 frames, even when no later frame was waiting on it.
+
 ## [0.30] - 2026-11-29
 
 ### Added

@@ -47,10 +47,11 @@ PEER_SILENCE = 2.0
 MAX_PACKET = 2 * 1024 * 1024
 MAX_FRAGMENTS = 4096
 # Packets passed on in order: an incomplete one holds the later ones until it is
-# complete, or this many packets have begun after it, or it has waited this long.
-VIDEO_WINDOW = 8
+# complete or this many packets have begun after it, however long that takes. The
+# app's video window is the camera's highest frame rate, 20 when it lists none; the
+# integration asks the camera for 20 frames a second (modify-device FPS=20).
+VIDEO_WINDOW = 20
 AUDIO_WINDOW = 2
-HOLD_SECONDS = 0.4
 # Requests to send an incomplete video packet again, the second only once two later
 # packets have begun since the first; audio is never asked for again, as in the app.
 RESEND_TRIES = 2
@@ -152,7 +153,6 @@ class _Packet:
     """One camera packet being filed: its datagrams by index, and requests for it."""
 
     count: int  # 0 while nothing of it has come.
-    since: float  # When its first datagram came, or it was first missed.
     parts: dict[int, bytes] = field(default_factory=dict)
     size: int = 0
     asks: int = 0
@@ -531,7 +531,6 @@ class TendRtp:
         if not count or index >= count or count > MAX_FRAGMENTS:
             self.invalid += 1
             return
-        now = time.monotonic()
         if self._next is None:
             self._next = self._end = number
         if (number - self._next) & _NUMBERS > _NUMBERS >> 1:
@@ -548,7 +547,7 @@ class TendRtp:
             self.invalid += 1
             return
         if packet is None:
-            packet = self._packets[number] = _Packet(count, now)
+            packet = self._packets[number] = _Packet(count)
         packet.count = count  # Set too for a packet asked for whole before any of it came.
         packet.parts[index] = data[8:]
         packet.size += len(data) - 8
@@ -556,7 +555,7 @@ class TendRtp:
         if (number - self._end) & _NUMBERS <= _NUMBERS >> 1:
             self._end = (number + 1) & _NUMBERS
         self._pass_on()
-        self._give_up(now)
+        self._give_up()
         if self._resend_tries:
             self._ask_again()
 
@@ -572,12 +571,13 @@ class TendRtp:
                 self.recovered += 1
             self._complete_packet(b"".join(packet.parts[index] for index in range(packet.count)))
 
-    def _give_up(self, now: float) -> None:
+    def _give_up(self) -> None:
         """Move past what holds up the line once the later packets cannot wait on it.
 
-        A packet waits while fewer than the window's packets have begun after it, and
-        for HOLD_SECONDS at most. A stretch of which nothing came is stepped over in one
-        go, up to the oldest packet held.
+        A packet waits while fewer than the window's packets have begun after it, as in
+        the app: only the camera's later packets move the line on, never the time
+        taken. A stretch of which nothing came is stepped over in one go, up to the
+        oldest packet held.
         """
         while self._next is not None and self._next != self._end:
             behind = (self._end - 1 - self._next) & _NUMBERS
@@ -590,7 +590,7 @@ class TendRtp:
                     + [behind - self._window + 1]
                 )
                 self._next = (self._next + step) & _NUMBERS
-            elif behind < self._window and now - packet.since < HOLD_SECONDS:
+            elif behind < self._window:
                 return
             else:
                 del self._packets[self._next]
@@ -612,12 +612,11 @@ class TendRtp:
         newest = (self._end - 1) & _NUMBERS
         entries: list[bytes] = []
         size = len(_RESEND) + 4
-        now = time.monotonic()
         number = self._next
         while number != newest and number != self._end:
             packet = self._packets.get(number)
             if packet is None:
-                packet = self._packets[number] = _Packet(0, now)
+                packet = self._packets[number] = _Packet(0)
             if (
                 not packet.complete
                 and packet.asks < self._resend_tries

@@ -209,16 +209,33 @@ def test_a_packet_still_incomplete_when_the_window_has_moved_on_is_given_up():
     assert receiver.late == 1
 
 
-def test_a_packet_is_waited_for_a_short_time_at_most(monkeypatch):
+def test_a_packet_is_waited_for_however_long_until_the_window_moves_on(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
     receiver, records = streaming_receiver()
     media = receiver._ports[0]
-    receiver._receive(media, fragment(50, 0, rtp(b"part"), count=2), CAMERA)
+    first = rtp(envelope(b"frame-50"), sequence=50)
+    receiver._receive(media, fragment(50, 0, first[:15], count=2), CAMERA)
     receiver._receive(media, frame(51), CAMERA)
-    clock[0] += tend_rtp.HOLD_SECONDS
+    clock[0] += 5
     receiver._receive(media, frame(52), CAMERA)
-    assert records == [b"frame-51", b"frame-52"] and receiver.abandoned == 1
+    assert records == [] and receiver.abandoned == 0
+    receiver._receive(media, fragment(50, 1, first[15:], count=2), CAMERA)
+    assert records == [b"frame-50", b"frame-51", b"frame-52"]
+
+
+def test_the_newest_packet_is_kept_through_a_pause_in_its_datagrams(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
+    receiver, records = streaming_receiver()
+    media = receiver._ports[0]
+    first = rtp(envelope(b"frame-55"), sequence=55)
+    receiver._receive(media, fragment(55, 0, first[:10], count=3), CAMERA)
+    clock[0] += 2
+    receiver._receive(media, fragment(55, 1, first[10:20], count=3), CAMERA)
+    receiver._receive(media, fragment(55, 2, first[20:], count=3), CAMERA)
+    assert records == [b"frame-55"]
+    assert (receiver.abandoned, receiver.late) == (0, 0)
 
 
 def test_a_jump_in_the_cameras_numbering_is_stepped_over():
