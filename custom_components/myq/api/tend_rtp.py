@@ -215,6 +215,7 @@ class TendRtp:
         self.datagrams = 0
         self.other_address_setup = 0
         self.unknown_address = 0
+        self._datagrams_at_video = 0  # Media datagrams taken as of the latest video.
         # Sending (talkback): RTP sequence, the first send's time, the datagram message id.
         self._send_sequence = secrets.randbits(16)
         self._send_started: float | None = None
@@ -497,6 +498,7 @@ class TendRtp:
             self._unreadable(packet[12:])
             return
         self._last_video_at = time.monotonic()
+        self._datagrams_at_video = self.datagrams
         for record in records:
             if self._ended.is_set():
                 return
@@ -578,7 +580,12 @@ class TendRtp:
         while not self._ended.is_set():
             await asyncio.sleep(2)
             if self._watch_silence and time.monotonic() - self._last_video_at > FRAME_TIMEOUT:
-                self._finish(CannotConnect("Tend camera stopped sending video"))
+                # More than a datagram a second since the last video: the camera kept
+                # sending, but none of it could be read.
+                if self.datagrams - self._datagrams_at_video > FRAME_TIMEOUT:
+                    self._finish(CannotConnect("Tend camera video arrived but could not be read"))
+                else:
+                    self._finish(CannotConnect("Tend camera stopped sending video"))
                 return
             report = self._report()
             if report is not None and len(self._ports) == 2:

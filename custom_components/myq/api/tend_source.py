@@ -23,6 +23,7 @@ import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from aiohttp import web
@@ -57,6 +58,7 @@ NO_VIDEO = "The camera sent no video"
 MAX_PENDING = 1024
 MAX_PENDING_BYTES = 16 * 1024 * 1024  # The same limit by size: records vary widely.
 MAX_END_REASONS = 16  # Distinct ways a session ended, counted for diagnostics.
+RECENT_SESSIONS = 8  # Ended sessions kept for diagnostics, the latest first.
 _START = b"\x00\x00\x00\x01"
 _NEXT = b"\x00\x00\x01"
 
@@ -223,10 +225,10 @@ class TendSource:
         self.last_error: str | None = None
         # How the latest session reached the camera (modes tried, flags), set by its owner.
         self.last_transport: dict[str, Any] | None = None
-        # How sessions ended, by reason, and what the latest one to end had received:
+        # How sessions ended, by reason, and what the latest ones to end had received:
         # a session's own counts go with its media.
         self.session_ends: dict[str, int] = {}
-        self.last_session: dict[str, Any] | None = None
+        self.recent_sessions: list[dict[str, Any]] = []
         # Records, keyframes and unplayable keyframes as the session opened.
         self._counts_at_open = (0, 0, 0)
         # Starts that failed, by reason: the next session that starts clears last_error.
@@ -258,7 +260,7 @@ class TendSource:
             "sessions_started": self.sessions,
             # "idle", "stopped", or why the session ended by itself.
             "session_ends": dict(self.session_ends),
-            "last_session": self.last_session,
+            "recent_sessions": [dict(ended) for ended in self.recent_sessions],
             "start_failures": dict(self.start_failures),
             "start_seconds": self.start_seconds,
             "first_video_after": self.first_video_after,
@@ -621,8 +623,10 @@ class TendSource:
     def _session_ended(self, session: VideoSession, ended: str) -> None:
         """Keep an ending session's counts for diagnostics, and count how it ended."""
         records, keyframes, unplayable = self._counts_at_open
-        self.last_session = {
+        summary = {
             "ended": ended,
+            # The time it ended, to match with a recording's own clock.
+            "ended_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "seconds": round(max(0.0, time.monotonic() - self._opened), 1),
             "records": self.records - records,
             "keyframes": self.keyframes - keyframes,
@@ -631,6 +635,7 @@ class TendSource:
             "first_video_after": self.first_video_after,
             **_media_counts(getattr(session, "media", None)),
         }
+        self.recent_sessions = [summary, *self.recent_sessions][:RECENT_SESSIONS]
         if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:
             self.session_ends[ended] = self.session_ends.get(ended, 0) + 1
 

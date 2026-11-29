@@ -1,6 +1,7 @@
 """The TC camera's loopback H.264 address, read by a real local HTTP client."""
 
 import asyncio
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -270,8 +271,10 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
     await until(lambda: camera.released == camera.sessions)
     status = served.status()
     assert status["media_path"] is None and status["camera_packets"] is None
-    last = dict(status["last_session"])
+    (only,) = status["recent_sessions"]
+    last = dict(only)
     assert last.pop("seconds") >= 0
+    assert datetime.fromisoformat(last.pop("ended_at")).tzinfo is not None
     assert 0 <= last.pop("start_seconds") <= last.pop("first_video_after")
     assert last == {
         "ended": "Tend camera stopped sending video",
@@ -296,9 +299,10 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
     await until(lambda: len(camera.released) == 2)
     status = served.status()
     assert status["session_ends"] == {"Tend camera stopped sending video": 1, "idle": 1}
-    assert status["last_session"]["ended"] == "idle"
-    assert (status["last_session"]["records"], status["last_session"]["keyframes"]) == (0, 0)
-    assert status["last_session"]["media_path"] is None
+    latest, earlier = status["recent_sessions"]  # The latest first.
+    assert (latest["ended"], earlier["ended"]) == ("idle", "Tend camera stopped sending video")
+    assert (latest["records"], latest["keyframes"], latest["media_path"]) == (0, 0, None)
+    assert earlier["camera_packets"] == 40
 
 
 async def test_ways_a_session_ended_are_counted_up_to_a_limit(source):
@@ -308,7 +312,10 @@ async def test_ways_a_session_ended_are_counted_up_to_a_limit(source):
     served._session_ended(FakeSession(), "reason 0")
     assert len(served.session_ends) == tend_source.MAX_END_REASONS
     assert served.session_ends["reason 0"] == 2
-    assert served.last_session["ended"] == "reason 0"
+    # The latest few are kept whole, the latest first.
+    ended = [summary["ended"] for summary in served.recent_sessions]
+    assert len(ended) == tend_source.RECENT_SESSIONS
+    assert ended[:2] == ["reason 0", f"reason {tend_source.MAX_END_REASONS + 3}"]
 
 
 async def test_stop_ends_video_but_keeps_the_address_and_close_removes_it(source):
@@ -494,7 +501,7 @@ async def test_session_that_sends_no_video_is_replaced_while_its_reader_waits(so
         assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
     status = served.status()
     assert status["session_ends"] == {"The camera sent no video": 1}
-    assert status["last_session"]["ended"] == "The camera sent no video"
+    assert status["recent_sessions"][0]["ended"] == "The camera sent no video"
     # Not reported as a stop, and players are not held off.
     assert camera.stopped == [] and served.last_error is None
 
@@ -690,7 +697,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "readers": 0,
         "sessions_started": 0,
         "session_ends": {},
-        "last_session": None,
+        "recent_sessions": [],
         "start_failures": {},
         "start_seconds": None,
         "first_video_after": None,

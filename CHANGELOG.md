@@ -10,8 +10,17 @@ All notable changes to this project are documented here. The format follows
 - A TC camera's diagnostics count camera sessions that could not start, by
   reason (`start_failures`). Before, a failed start left no trace once a later
   one worked. They also time the latest start: seconds until the session opened
-  (`start_seconds`) and until its first video (`first_video_after`), also kept
-  in `last_session`.
+  (`start_seconds`) and until its first video (`first_video_after`).
+- A TC camera session whose video keeps arriving but can't be read ends with
+  its own reason, `Tend camera video arrived but could not be read`, instead
+  of `Tend camera stopped sending video`.
+
+### Changed
+
+- A TC camera's diagnostics keep the latest 8 camera sessions
+  (`recent_sessions`), each with the time it ended, in place of the latest one
+  alone (`last_session`). A long session that ended is no longer hidden by the
+  failed attempts after it, and its end can be matched with a recording's clock.
 
 ## [0.26] - 2026-11-28
 

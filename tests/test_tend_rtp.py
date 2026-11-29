@@ -365,6 +365,22 @@ async def test_silence_ends_the_receiver_and_reports_why(monkeypatch):
     assert len(ended) == 1  # A deliberate close is not reported as a failure.
 
 
+async def test_video_that_keeps_arriving_unreadable_ends_with_its_own_reason(monkeypatch):
+    receiver, records, ended = prepared_receiver(confirmed=True)
+    media = receiver._ports[0]
+    receiver._receive(media, fragment(1, 0, rtp(envelope(IDR, key=KEY))), CAMERA)
+    receiver._receive(media, fragment(2, 0, b"next-one"), CAMERA)
+    assert records == [IDR]
+    monkeypatch.setattr(tend_rtp, "FRAME_TIMEOUT", 3)
+    for group in range(3, 7):  # Four datagrams since, none of them readable.
+        receiver._receive(media, fragment(group, 0, rtp(b"not an envelope")), CAMERA)
+    original = asyncio.sleep
+    monkeypatch.setattr(tend_rtp.asyncio, "sleep", lambda _: original(0))
+    receiver._last_video_at = -10.0
+    await receiver._maintain()
+    assert [str(error) for error in ended] == ["Tend camera video arrived but could not be read"]
+
+
 @pytest.mark.parametrize(
     ("relay", "alias", "key"),
     [

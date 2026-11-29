@@ -209,9 +209,12 @@ the load on the Home Assistant host is small.
   player shows a picture before that video arrives.
 - `session_ends` counts how camera sessions ended: `idle` (nobody was
   watching), `stopped` (turned off or stopped by Home Assistant), or the reason a
-  session ended by itself. `last_session` keeps the latest one's route, packet
-  counts, length in seconds, and how many video records and keyframes it served
-  or could not, and its start times, after the session is gone.
+  session ended by itself. `Tend camera stopped sending video` means nothing
+  came for 30 seconds; `Tend camera video arrived but could not be read` means
+  the video kept coming but none of it could be read. `recent_sessions` keeps
+  the latest 8 sessions, the latest first, after they are gone: when each ended
+  (UTC), its route, packet counts, length in seconds, start times, and how many
+  video records and keyframes it served or could not.
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.
