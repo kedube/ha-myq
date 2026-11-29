@@ -5,6 +5,35 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's video connection asks the camera to send again the pieces of a
+  packet that went missing, as the MyQ app does. A packet missing a piece holds
+  the ones after it for 0.4 seconds or 8 packets at most, then is given up. Its
+  diagnostics count the requests (`resend_requests`), the packets completed
+  that way (`recovered_packets`) and those given up (`abandoned_packets`), and
+  pieces that came again or too late (`late_datagrams`) or did not fit their
+  packet (`invalid_datagrams`).
+- A TC camera's diagnostics list its latest 8 failed starts
+  (`recent_start_failures`): when each failed, how long the attempt took, why,
+  and whether it was tried again.
+
+### Changed
+
+- A TC camera's video and sound packets are put together by the index each
+  piece carries, so pieces that arrive out of order no longer damage a packet.
+- A TC camera's connection answers each report from the camera with a
+  keepalive on the video port, and asks for 1 MiB socket buffers, as the MyQ
+  app does.
+
+### Fixed
+
+- A TC camera's first live view sometimes failed with `Tend legacy video failed
+  or timed out` and only worked on a later try. A start that loses its
+  connection to MyQ's camera service, or times out on it, is now tried again
+  once at once, while the player waits. The reason now says whether it failed
+  while signing in or while starting video, and the kind of error.
+
 ## [0.28] - 2026-11-29
 
 ### Added

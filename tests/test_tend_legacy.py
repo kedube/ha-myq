@@ -8,7 +8,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.myq.api import tend, tend_legacy
-from custom_components.myq.api.errors import AccessDenied, CannotConnect, ProtocolError
+from custom_components.myq.api.errors import (
+    AccessDenied,
+    CannotConnect,
+    ProtocolError,
+    SignalingFailed,
+)
 from custom_components.myq.api.tend import Frame, parse_properties, properties
 from custom_components.myq.api.tend_legacy import (
     LegacyTendSession,
@@ -793,3 +798,22 @@ async def test_session_without_a_live_view_opens_a_connection_for_the_talk(legac
         await link.close()
     finally:
         await legacy.session.close()
+
+
+async def test_a_broken_connection_says_where_the_start_failed(monkeypatch):
+    """Not a camera's answer: the camera service's connection broke, so it may be retried."""
+    session = LegacyTendSession()
+
+    async def reset(*_args):
+        raise ConnectionResetError
+
+    monkeypatch.setattr(session, "connect", reset)
+    with pytest.raises(SignalingFailed) as failed:
+        await session.start("owner:camera", "token")
+    assert str(failed.value) == "Tend legacy video failed while signing in (ConnectionResetError)"
+    later = LegacyTendSession()
+    monkeypatch.setattr(later, "connect", AsyncMock())
+    monkeypatch.setattr(later, "_start_video", AsyncMock(side_effect=TimeoutError))
+    with pytest.raises(SignalingFailed) as failed:
+        await later.start("owner:camera", "token")
+    assert str(failed.value) == "Tend legacy video failed while starting video (TimeoutError)"

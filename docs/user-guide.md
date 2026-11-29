@@ -195,9 +195,18 @@ the load on the Home Assistant host is small.
   `transport.modes_tried` lists the video modes tried, in order: 9 or 8 straight
   to the camera, 10 or 11 through the relay, 0 the TLS channel.
   `camera_packets`, `lost_packets` and `unreadable_packets` count the video
-  packets received, missing and damaged on the way. Of the damaged ones,
-  `incomplete_packets` were missing pieces, and `overfull_packets` had pieces of
-  another packet joined in. Once the camera confirms the way its video comes,
+  packets received whole, missing, and received whole but not readable. Of the
+  unreadable ones, `incomplete_packets` were shorter than they say and
+  `overfull_packets` longer.
+- Each video packet comes in pieces, which are put back in order. When a piece
+  of a packet is missing once a later packet has begun, the integration asks
+  the camera to send it again, as the MyQ app does, and the later packets wait
+  for it a moment: at most 0.4 seconds, or 8 packets. `resend_requests` counts
+  those requests, `recovered_packets` the packets completed that way, and
+  `abandoned_packets` those given up with pieces still missing.
+  `late_datagrams` counts pieces that came again or too late, and
+  `invalid_datagrams` pieces whose header did not fit their packet.
+- Once the camera confirms the way its video comes,
   only that address is used; `other_address_datagrams` counts the video pieces
   another of the camera's addresses sent meanwhile, which are left out, and
   `other_address_setup` the camera's connection checks from another address,
@@ -208,6 +217,8 @@ the load on the Home Assistant host is small.
   settings (its parameter sets), so no player could start from them. These are
   the diagnostics file's, not attributes of the camera entity.
 - `start_failures` counts camera sessions that could not start, by reason.
+  `recent_start_failures` lists the latest 8: when each failed (UTC), how many
+  seconds the attempt took, why, and whether it was tried again at once.
   `start_seconds` is how long the latest session took to open after a player
   asked for it, and `first_video_after` how long until its first video. No
   player shows a picture before that video arrives.
@@ -226,6 +237,10 @@ the load on the Home Assistant host is small.
   with a new one straight away, while the player keeps waiting. If the new one
   brings none either, it ends as below. `session_ends` counts these as
   `The camera sent no video`.
+- A start that loses its connection to MyQ's camera service, or times out on
+  it, is tried again once straight away, so the player keeps waiting. The
+  reason names where it failed, such as `Tend legacy video failed while signing
+  in (TimeoutError)`.
 - If the camera can't be reached, or a session ends by itself, Home Assistant's
   player shows an error and may retry. The integration waits 15 seconds before
   the next camera session, writes each reason to the log once with the camera's

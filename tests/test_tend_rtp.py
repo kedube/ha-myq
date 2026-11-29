@@ -45,8 +45,18 @@ def rtp(payload, *, sequence=1, timestamp=90000, source=42, first=128):
     return struct.pack("!BBHII", first, 96, sequence, timestamp, source) + payload
 
 
-def fragment(group, index, payload):
-    return group.to_bytes(4, "little") + index.to_bytes(4, "little") + payload
+def fragment(number, index, payload, *, count=1):
+    """One camera datagram: packet number, datagram count and index, little-endian."""
+    return struct.pack("<IHH", number, count, index) + payload
+
+
+def resend_request(*entries):
+    """The app's request to send datagrams again: packets and their missing indexes."""
+    body = b"".join(
+        struct.pack(f"<IH{len(missing)}H", number, len(missing), *missing)
+        for number, missing in entries
+    )
+    return b"SDNK_RTCP\x01" + struct.pack("<I", len(entries)) + body
 
 
 def setup(kind, payload):
@@ -63,10 +73,10 @@ def candidates(*peers):
     return setup(2, entries.ljust(90, b"\0"))
 
 
-def prepared_receiver(*, camera_ip=CAMERA[0], key=KEY, confirmed=False):
+def prepared_receiver(*, camera_ip=CAMERA[0], key=KEY, confirmed=False, kind=b"V"):
     """A receiver on fake sockets; ``confirmed`` as after the camera's handshake."""
     records, ended = [], []
-    receiver = TendRtp(records.append, ended.append)
+    receiver = TendRtp(records.append, ended.append, kind=kind)
     receiver._key = key
     receiver._relay = RELAY
     receiver._camera_ip = camera_ip
@@ -116,20 +126,141 @@ def test_candidate_reply_must_be_the_110_byte_form():
     assert _candidates(candidates(("0.0.0.0", 4000), ("192.168.1.9", 0))) == []
 
 
-def test_fragments_join_in_arrival_order_and_complete_on_the_next_packet():
+def test_datagrams_are_filed_by_index_whatever_order_they_come_in():
     receiver, records, _ = prepared_receiver(key=b"", confirmed=True)
     packet = rtp(envelope(SPS, IDR))
     pieces = [packet[:9], packet[9:22], packet[22:]]
-    for index, piece in enumerate(pieces):
-        receiver._receive(receiver._ports[0], fragment(70, 0xA1000000 + index, piece), CAMERA)
+    for index in (2, 0):
+        receiver._receive(receiver._ports[0], fragment(70, index, pieces[index], count=3), CAMERA)
+    receiver._receive(receiver._ports[0], fragment(70, 0, pieces[0], count=3), CAMERA)  # Again.
     assert records == []
-    receiver._receive(receiver._ports[0], fragment(71, 0, rtp(envelope(IDR), sequence=2)), CAMERA)
+    receiver._receive(receiver._ports[0], fragment(70, 1, pieces[1], count=3), CAMERA)
     assert records == [SPS, IDR]
-    # Packet numbers are only compared with the one before: a repeat is a new packet.
-    receiver._receive(receiver._ports[0], fragment(70, 0, rtp(envelope(SPS), sequence=3)), CAMERA)
-    receiver._receive(receiver._ports[0], fragment(72, 0, b"next"), CAMERA)
-    assert records == [SPS, IDR, IDR, SPS]
-    assert (receiver.packets, receiver.unreadable) == (3, 0)
+    # A packet already passed on, and a datagram of it come again, are set aside.
+    receiver._receive(receiver._ports[0], fragment(70, 1, pieces[1], count=3), CAMERA)
+    receiver._receive(receiver._ports[0], fragment(71, 0, rtp(envelope(IDR), sequence=2)), CAMERA)
+    assert records == [SPS, IDR, IDR]
+    assert (receiver.packets, receiver.unreadable, receiver.late) == (2, 0, 2)
+
+
+def frame(number):
+    """A whole camera packet whose one record names its packet number."""
+    return fragment(number, 0, rtp(envelope(b"frame-%d" % number), sequence=number & 0xFFFF))
+
+
+def streaming_receiver(**options):
+    """A receiver whose ports the camera has confirmed, both from its own address."""
+    receiver, records, ended = prepared_receiver(key=b"", confirmed=True, **options)
+    for port in receiver._ports:
+        port.peer = CAMERA
+    return receiver, records
+
+
+def test_missing_datagrams_are_asked_for_once_a_later_packet_begins():
+    receiver, records = streaming_receiver()
+    media, control = receiver._ports
+    first = rtp(envelope(b"frame-10"), sequence=10)
+    receiver._receive(media, fragment(10, 0, first[:15], count=3), CAMERA)
+    receiver._receive(media, fragment(10, 2, first[30:], count=3), CAMERA)
+    assert sent(control) == []  # Nothing later has begun: datagram 1 may be on its way.
+    receiver._receive(media, frame(11), CAMERA)
+    assert sent(control) == [(resend_request((10, [1])), CAMERA)]
+    assert records == []  # The later packet waits for the earlier one.
+    receiver._receive(media, fragment(10, 1, first[15:30], count=3), CAMERA)  # Sent again.
+    assert records == [b"frame-10", b"frame-11"]
+    assert (receiver.resend_requests, receiver.recovered, receiver.abandoned) == (1, 1, 0)
+
+
+def test_a_packet_of_which_nothing_came_is_asked_for_whole():
+    receiver, records = streaming_receiver()
+    media, control = receiver._ports
+    receiver._receive(media, frame(20), CAMERA)
+    receiver._receive(media, frame(22), CAMERA)
+    assert sent(control) == [(resend_request((21, [])), CAMERA)]
+    assert records == [b"frame-20"]
+    receiver._receive(media, frame(21), CAMERA)
+    assert records == [b"frame-20", b"frame-21", b"frame-22"]
+
+
+def test_a_packet_is_asked_for_again_only_after_two_more_and_twice_at_most():
+    receiver, records = streaming_receiver()
+    media, control = receiver._ports
+    receiver._receive(media, fragment(30, 0, rtp(b"part"), count=2), CAMERA)
+    asked = []
+    for number in range(31, 36):
+        receiver._receive(media, frame(number), CAMERA)
+        asked.append(len(sent(control)))
+    assert asked == [1, 1, 2, 2, 2]
+    assert all(data == resend_request((30, [1])) for data, _ in sent(control))
+    assert records == []
+
+
+def test_a_packet_still_incomplete_when_the_window_has_moved_on_is_given_up():
+    receiver, records = streaming_receiver()
+    media = receiver._ports[0]
+    receiver._receive(media, fragment(40, 0, rtp(b"part"), count=2), CAMERA)
+    for number in range(41, 41 + tend_rtp.VIDEO_WINDOW - 1):
+        receiver._receive(media, frame(number), CAMERA)
+    assert records == []
+    receiver._receive(media, frame(40 + tend_rtp.VIDEO_WINDOW), CAMERA)
+    assert records == [b"frame-%d" % n for n in range(41, 41 + tend_rtp.VIDEO_WINDOW)]
+    assert receiver.abandoned == 1
+    receiver._receive(media, fragment(40, 1, b"too late", count=2), CAMERA)
+    assert receiver.late == 1
+
+
+def test_a_packet_is_waited_for_a_short_time_at_most(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(tend_rtp.time, "monotonic", lambda: clock[0])
+    receiver, records = streaming_receiver()
+    media = receiver._ports[0]
+    receiver._receive(media, fragment(50, 0, rtp(b"part"), count=2), CAMERA)
+    receiver._receive(media, frame(51), CAMERA)
+    clock[0] += tend_rtp.HOLD_SECONDS
+    receiver._receive(media, frame(52), CAMERA)
+    assert records == [b"frame-51", b"frame-52"] and receiver.abandoned == 1
+
+
+def test_a_jump_in_the_cameras_numbering_is_stepped_over():
+    receiver, records = streaming_receiver()
+    media = receiver._ports[0]
+    receiver._receive(media, frame(60), CAMERA)
+    jump = 1_000_060
+    for number in range(jump, jump + tend_rtp.VIDEO_WINDOW + 1):
+        receiver._receive(media, frame(number), CAMERA)
+    assert records[:2] == [b"frame-60", b"frame-%d" % jump]
+    assert len(receiver._packets) <= tend_rtp.VIDEO_WINDOW
+
+
+def test_resend_requests_stay_small_and_list_the_rest_later(monkeypatch):
+    receiver, _ = streaming_receiver()
+    media, control = receiver._ports
+    monkeypatch.setattr(tend_rtp, "MAX_REQUEST", 14 + 6 + 6)  # Room for two entries.
+    receiver._receive(media, frame(69), CAMERA)
+    receiver._receive(media, frame(73), CAMERA)  # 70, 71 and 72 never came.
+    assert sent(control)[0][0] == resend_request((70, []), (71, []))
+    receiver._receive(media, frame(74), CAMERA)
+    assert sent(control)[1][0] == resend_request((72, []))
+
+
+def test_a_packet_missing_too_many_datagrams_to_list_is_asked_for_whole(monkeypatch):
+    receiver, _ = streaming_receiver()
+    media, control = receiver._ports
+    monkeypatch.setattr(tend_rtp, "MAX_REQUEST", 100)
+    receiver._receive(media, fragment(80, 0, rtp(b"part"), count=300), CAMERA)
+    receiver._receive(media, frame(81), CAMERA)
+    assert sent(control) == [(resend_request((80, [])), CAMERA)]
+
+
+def test_each_camera_report_is_answered_with_a_keepalive_on_the_media_port():
+    receiver, _ = streaming_receiver()
+    media, control = receiver._ports
+    sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
+    receiver._receive(control, sender_report, CAMERA)
+    keepalive = b"SDNK\x01\x00\x00\x05" + bytes(8) + b"\x00\x00\x00\x01\x00"
+    assert sent(media) == [(keepalive, CAMERA)] and keepalive == setup(5, b"\x00")
+    receiver._receive(control, b"\x00\x01\x02\x03", CAMERA)  # Not a report.
+    assert len(sent(media)) == 1
 
 
 def test_the_rtp_header_is_a_fixed_twelve_bytes_whatever_its_flag_bits_say():
@@ -140,33 +271,31 @@ def test_the_rtp_header_is_a_fixed_twelve_bytes_whatever_its_flag_bits_say():
     assert records == [IDR]
 
 
-def test_damaged_short_and_oversize_packets_are_dropped_and_counted(monkeypatch):
+def test_datagrams_whose_header_does_not_fit_are_dropped_and_counted(monkeypatch):
     receiver, records, _ = prepared_receiver(key=b"")
     packet = rtp(envelope(IDR))
-    receiver._fragment(fragment(1, 0, packet[:12]))
-    receiver._fragment(fragment(1, 2, packet[13:]))  # A datagram went missing.
-    receiver._fragment(fragment(2, 0, b"\x00" * 20))  # Not RTP version 2.
+    receiver._fragment(fragment(1, 0, packet, count=0))  # No datagrams in the packet.
+    receiver._fragment(fragment(1, 2, packet, count=2))  # An index past the count.
     receiver._fragment(b"short")
+    receiver._fragment(fragment(1, 0, packet[:10], count=2))
+    receiver._fragment(fragment(1, 1, packet[10:], count=3))  # The count changed.
     monkeypatch.setattr(tend_rtp, "MAX_PACKET", 40)
-    receiver._fragment(fragment(3, 0, packet))
-    receiver._fragment(fragment(3, 1, packet[:8]))
-    assert receiver._parts == [] and receiver._oversize
+    receiver._fragment(fragment(2, 0, packet + bytes(40)))
     monkeypatch.setattr(tend_rtp, "MAX_PACKET", 2 * 1024 * 1024)
-    receiver._fragment(fragment(4, 0, packet))
-    receiver._fragment(fragment(5, 0, b"x" * 9))
-    assert records == [IDR]
-    assert (receiver.packets, receiver.unreadable) == (2, 1)
+    assert receiver.invalid == 4 and records == []
+    receiver._fragment(fragment(1, 1, packet[10:], count=2))
+    receiver._fragment(fragment(2, 0, b"\x00" * 20))  # Not RTP version 2.
+    receiver._fragment(fragment(3, 0, packet))
+    assert records == [IDR, IDR]
+    assert (receiver.packets, receiver.unreadable) == (2, 0)
 
 
-def test_unreadable_packets_say_whether_pieces_were_missing_or_joined_in():
+def test_unreadable_packets_say_whether_their_length_disagrees_with_the_envelope():
     receiver, records, _ = prepared_receiver(key=b"")
-    packet = rtp(envelope(SPS, IDR))
-    receiver._fragment(fragment(1, 0, packet[:20]))  # The rest never came.
-    receiver._fragment(fragment(2, 0, packet[:20]))
-    receiver._fragment(fragment(2, 1, packet[:20]))  # A piece of another copy joined in.
-    receiver._fragment(fragment(2, 2, packet[20:]))
+    whole = envelope(SPS, IDR)
+    receiver._fragment(fragment(1, 0, rtp(whole[:-3])))  # Shorter than it says.
+    receiver._fragment(fragment(2, 0, rtp(whole + b"xyz")))  # Longer than it says.
     receiver._fragment(fragment(3, 0, rtp(envelope(IDR, key=KEY))))  # Whole, but not readable.
-    receiver._fragment(fragment(4, 0, b"flush-it"))
     assert records == []
     assert (receiver.unreadable, receiver.incomplete, receiver.overfull) == (3, 1, 1)
 
@@ -174,15 +303,13 @@ def test_unreadable_packets_say_whether_pieces_were_missing_or_joined_in():
 def test_a_damaged_packet_does_not_restart_the_loss_count_as_a_new_source():
     receiver, _, _ = prepared_receiver(key=b"", confirmed=True)
     receiver._fragment(fragment(1, 0, rtp(envelope(IDR), sequence=10)))  # 11 and 12 are lost.
-    # Pieces joined without their first datagram can read as a header from elsewhere.
+    # A packet whose header reads as another source's.
     receiver._fragment(fragment(2, 0, rtp(b"garbage", sequence=900, source=77)))
-    for group, sequence in ((3, 13), (4, 14)):
-        receiver._fragment(fragment(group, 0, rtp(envelope(IDR), sequence=sequence)))
-    receiver._fragment(fragment(9, 0, b"flush-it"))
+    for number, sequence in ((3, 13), (4, 14)):
+        receiver._fragment(fragment(number, 0, rtp(envelope(IDR), sequence=sequence)))
     assert receiver._remote_ssrc == 42 and receiver.lost == 2
     # A source that changes for real is followed once one of its packets reads whole.
-    receiver._fragment(fragment(10, 0, rtp(envelope(IDR), sequence=500, source=77)))
-    receiver._fragment(fragment(11, 0, b"flush-it"))
+    receiver._fragment(fragment(5, 0, rtp(envelope(IDR), sequence=500, source=77)))
     assert receiver._remote_ssrc == 77 and receiver.lost == 0
 
 
@@ -212,14 +339,14 @@ def test_only_the_relay_and_announced_camera_addresses_are_heard():
     receiver._receive(media, candidates(CAMERA), stranger)  # Not the relay.
     receiver._receive(media, setup(5, b"\x01"), stranger)
     receiver._receive(media, fragment(1, 0, rtp(envelope(IDR))), CAMERA)  # Not yet announced.
-    assert media.peer is None and not media.ready and receiver._parts == []
+    assert media.peer is None and not media.ready and receiver._packets == {}
     assert receiver.unknown_address == 3
     receiver._receive(media, candidates(CAMERA), (RELAY[0], 6000))  # Any relay port.
     assert media.peer == CAMERA
     # Announced, but the camera has not confirmed the port: still nothing is taken.
     receiver._receive(media, fragment(1, 0, rtp(envelope(IDR))), CAMERA)
     receiver._receive(media, fragment(2, 0, b"next-one"), CAMERA)
-    assert records == [] and receiver._parts == []
+    assert records == [] and receiver._packets == {}
     receiver._receive(media, setup(5, b"\x01"), CAMERA)
     assert media.ready
     receiver._receive(media, fragment(3, 0, rtp(envelope(IDR))), CAMERA)
@@ -287,9 +414,10 @@ def test_a_confirmed_port_keeps_to_the_address_that_confirmed_it(monkeypatch):
         receiver._receive(port, setup(5, b"\x01"), CAMERA)
     assert receiver._ready.is_set() and receiver.path == "local"
     packet = rtp(envelope(SPS, IDR))
-    receiver._receive(media, fragment(1, 0, packet[:20]), CAMERA)
-    receiver._receive(media, fragment(1, 0, packet[:20]), PUBLIC)  # The same, the other way.
-    receiver._receive(media, fragment(1, 1, packet[20:]), CAMERA)
+    receiver._receive(media, fragment(1, 0, packet[:20], count=2), CAMERA)
+    # The same, the other way.
+    receiver._receive(media, fragment(1, 0, packet[:20], count=2), PUBLIC)
+    receiver._receive(media, fragment(1, 1, packet[20:], count=2), CAMERA)
     receiver._receive(media, fragment(2, 0, b"next-one"), CAMERA)
     assert records == [SPS, IDR] and receiver.other_address == 1
     # The other way's checks go unanswered, so the camera is not offered it.
@@ -318,9 +446,8 @@ async def test_receiver_report_sequence_wrap_loss_and_sender_report():
     control = receiver._ports[1]
     control.peer = CAMERA
     assert receiver._report() is None and receiver.lost == 0
-    for group, sequence in enumerate((65534, 65535, 1), start=1):
-        receiver._fragment(fragment(group, 0, rtp(envelope(IDR), sequence=sequence)))
-    receiver._fragment(fragment(9, 0, b"flush-it"))
+    for number, sequence in enumerate((65534, 65535, 1), start=1):
+        receiver._fragment(fragment(number, 0, rtp(envelope(IDR), sequence=sequence)))
     assert receiver.lost == 1  # For diagnostics, as the report counts it.
     sender_report = struct.pack("!BBHIIIIII", 0x80, 200, 6, 42, 0x11223344, 0x55667788, 0, 0, 0)
     receiver._receive(control, sender_report, CAMERA)
@@ -337,14 +464,12 @@ async def test_receiver_report_sequence_wrap_loss_and_sender_report():
 
 def test_lost_packets_are_the_gaps_in_the_cameras_numbering_and_never_negative():
     receiver, _, _ = prepared_receiver(key=b"", confirmed=True)
-    for group, sequence in enumerate((10, 11, 14), start=1):  # 12 and 13 never came.
-        receiver._fragment(fragment(group, 0, rtp(envelope(IDR), sequence=sequence)))
-    receiver._fragment(fragment(9, 0, b"flush-it"))
+    for number, sequence in enumerate((10, 11, 14), start=1):  # 12 and 13 never came.
+        receiver._fragment(fragment(number, 0, rtp(envelope(IDR), sequence=sequence)))
     assert receiver.lost == 2
     repeated, _, _ = prepared_receiver(key=b"", confirmed=True)
-    for group in (1, 2, 3):  # The same packet three times: more received than numbered.
-        repeated._fragment(fragment(group, 0, rtp(envelope(IDR), sequence=5)))
-    repeated._fragment(fragment(9, 0, b"flush-it"))
+    for number in (1, 2, 3):  # The same packet three times: more received than numbered.
+        repeated._fragment(fragment(number, 0, rtp(envelope(IDR), sequence=5)))
     assert repeated.packets == 3 and repeated.lost == 0
 
 
@@ -465,8 +590,8 @@ async def test_real_loopback_handshake_encrypted_video_and_cleanup(socket_enable
         assert sorted(relay.selected) == [b"\x01\x00V", b"\x01\x01V"]
         media = cameras[0]
         packet = rtp(envelope(SPS, IDR, key=KEY))
-        media.transport.sendto(fragment(1, 0, packet[:30]), media.viewer)
-        media.transport.sendto(fragment(1, 1, packet[30:]), media.viewer)
+        media.transport.sendto(fragment(1, 0, packet[:30], count=2), media.viewer)
+        media.transport.sendto(fragment(1, 1, packet[30:], count=2), media.viewer)
         following = rtp(envelope(IDR, key=KEY), sequence=2)
         media.transport.sendto(fragment(2, 0, following), media.viewer)
         async with asyncio.timeout(2):
@@ -671,21 +796,24 @@ def audio_fragment(message, count, index, payload):
 
 def test_audio_connection_passes_on_each_frame_once_its_last_fragment_is_in():
     heard = []
-    receiver, _, _ = prepared_receiver(confirmed=True)
-    receiver._kind, receiver._on_audio = b"A", lambda *frame: heard.append(frame)
+    receiver, _, _ = prepared_receiver(confirmed=True, kind=b"A")
+    receiver._on_audio = lambda *frame: heard.append(frame)
+    receiver._ports[1].peer = receiver._ports[0].peer = CAMERA
     # A whole packet in one datagram is passed on at once, with its RTP sequence.
     receiver._fragment(audio_fragment(1, 1, 0, rtp(audio_envelope(b"one"), sequence=7)))
     assert heard == [(4, b"one", 7)]
     packet = rtp(audio_envelope(b"two" * 300), sequence=8)
-    receiver._fragment(audio_fragment(2, 2, 0, packet[:540]))
-    assert len(heard) == 1
     receiver._fragment(audio_fragment(2, 2, 1, packet[540:]))
+    assert len(heard) == 1
+    receiver._fragment(audio_fragment(2, 2, 0, packet[:540]))
     assert heard[1] == (4, b"two" * 300, 8)
-    # Without a matching count it waits for the next packet, as video does.
-    receiver._fragment(fragment(3, 0, rtp(audio_envelope(b"three"), sequence=9)))
+    # A packet missing a datagram is not asked for again, and waits one packet at most.
+    receiver._fragment(audio_fragment(3, 2, 0, rtp(audio_envelope(b"three"), sequence=9)))
+    receiver._fragment(audio_fragment(4, 1, 0, rtp(audio_envelope(b"four"), sequence=10)))
     assert len(heard) == 2
-    receiver._fragment(audio_fragment(4, 1, 0, rtp(envelope(IDR), sequence=10)))
-    assert heard[2] == (4, b"three", 9)
+    receiver._fragment(audio_fragment(5, 1, 0, rtp(envelope(IDR), sequence=11)))
+    assert heard[2] == (4, b"four", 10)
+    assert sent(receiver._ports[1]) == [] and receiver.abandoned == 1
     # Video on the audio connection is not audio.
     assert receiver.unreadable == 1 and receiver.packets == 4
 

@@ -8,7 +8,7 @@ import aiohttp
 import pytest
 
 from custom_components.myq.api import tend_source
-from custom_components.myq.api.errors import CannotConnect, CommandRejected
+from custom_components.myq.api.errors import CannotConnect, CommandRejected, SignalingFailed
 from custom_components.myq.api.live_audio import SILENCE
 from custom_components.myq.api.mpegts import PACKET_SIZE, opus_samples
 from custom_components.myq.api.tend_source import TendSource, _Reader, nal_units
@@ -207,6 +207,52 @@ async def test_failed_start_is_refused_and_not_repeated_while_players_retry(sour
     assert failures == {"Tend legacy video failed or timed out": 1}
 
 
+async def test_start_that_loses_the_camera_service_is_tried_again_at_once(source):
+    """A camera's first start sometimes loses its connection while signing in; the
+    next one, straight away, works, so the player is not turned away."""
+    served, camera, http = source
+    original, attempts = camera.open, []
+
+    async def flaky(on_video, on_audio):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise SignalingFailed("Tend legacy video failed while signing in (TimeoutError)")
+        return await original(on_video, on_audio)
+
+    served._open_session = flaky
+    async with http.get(await served.url()) as response:
+        assert response.status == 200
+        camera.send(record(SPS, PPS, IDR))
+        assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
+    status = served.status()
+    assert len(attempts) == 2 and status["last_error"] is None
+    reason = "Tend legacy video failed while signing in (TimeoutError)"
+    assert status["start_failures"] == {reason: 1}
+    (failure,) = status["recent_start_failures"]
+    assert failure["reason"] == reason and failure["retried"] and failure["seconds"] >= 0
+    assert datetime.fromisoformat(failure["failed_at"]).tzinfo is not None
+
+
+async def test_start_is_tried_again_only_once(source):
+    served, camera, http = source
+    camera.error = SignalingFailed("Tend legacy video failed while starting video (OSError)")
+    attempts = []
+    original = camera.open
+
+    async def counted(on_video, on_audio):
+        attempts.append(1)
+        return await original(on_video, on_audio)
+
+    served._open_session = counted
+    async with http.get(await served.url()) as response:
+        assert response.status == 503
+    status = served.status()
+    assert len(attempts) == 2
+    reason = "Tend legacy video failed while starting video (OSError)"
+    assert status["last_error"] == reason and status["start_failures"] == {reason: 2}
+    assert [failure["retried"] for failure in status["recent_start_failures"]] == [False, True]
+
+
 async def test_start_is_bounded_and_a_rejection_is_reported(source, monkeypatch):
     served, camera, http = source
     monkeypatch.setattr(tend_source, "START_TIMEOUT", 0.05)
@@ -260,6 +306,11 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
             "incomplete": 1,
             "overfull": 1,
             "other_address": 7,
+            "resend_requests": 5,
+            "recovered": 4,
+            "abandoned": 1,
+            "late": 3,
+            "invalid": 0,
             "datagrams": 55,
             "other_address_setup": 4,
             "unknown_address": 6,
@@ -288,6 +339,11 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         "unreadable_packets": 2,
         "incomplete_packets": 1,
         "overfull_packets": 1,
+        "resend_requests": 5,
+        "recovered_packets": 4,
+        "abandoned_packets": 1,
+        "late_datagrams": 3,
+        "invalid_datagrams": 0,
         "other_address_datagrams": 7,
         "other_address_setup": 4,
         "unknown_address_datagrams": 6,
@@ -699,6 +755,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "session_ends": {},
         "recent_sessions": [],
         "start_failures": {},
+        "recent_start_failures": [],
         "start_seconds": None,
         "first_video_after": None,
         "records": 0,
@@ -718,6 +775,11 @@ async def test_status_reports_counts_and_no_addresses(source):
         "unreadable_packets": None,
         "incomplete_packets": None,
         "overfull_packets": None,
+        "resend_requests": None,
+        "recovered_packets": None,
+        "abandoned_packets": None,
+        "late_datagrams": None,
+        "invalid_datagrams": None,
         "other_address_datagrams": None,
         "other_address_setup": None,
         "unknown_address_datagrams": None,

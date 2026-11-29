@@ -9,6 +9,10 @@ class CannotConnect(MyQError):
     """Network failure."""
 
 
+class SignalingFailed(CannotConnect):
+    """The connection to Tend's camera service broke or timed out while video started."""
+
+
 class CameraWakeFailed(CannotConnect):
     """Tend's video service could not wake the camera for live video or talkback."""
 

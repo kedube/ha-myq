@@ -22,7 +22,14 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from .errors import AccessDenied, CameraWakeFailed, CannotConnect, MyQError, ProtocolError
+from .errors import (
+    AccessDenied,
+    CameraWakeFailed,
+    CannotConnect,
+    MyQError,
+    ProtocolError,
+    SignalingFailed,
+)
 from .live_audio import CODEC_NAMES
 from .tend import (
     HANDSHAKE_TIMEOUT,
@@ -498,7 +505,7 @@ class LegacyTendSession(TendSession):
                 continue
             break
         else:
-            raise failure or CannotConnect("Tend legacy video failed or timed out")
+            raise failure or CannotConnect("Tend legacy video had no video mode to try")
         if self._closed is not None and self._closed.done():
             await self.wait_closed()
             raise CannotConnect("Tend signaling ended while opening video")
@@ -512,8 +519,10 @@ class LegacyTendSession(TendSession):
             await self._command(f"modify-device|{self._video_alias}|QTY=3+FPS=20+SIZE=0+SAVE=0|")
 
     async def start(self, device_alias: str, access_token: str) -> dict[str, Any]:
+        stage = "signing in"
         try:
             await self.connect(device_alias, access_token)
+            stage = "starting video"
             await self._start_video()
             if self.listen:
                 # Video does not wait for audio, nor end without it.
@@ -522,9 +531,12 @@ class LegacyTendSession(TendSession):
         except asyncio.CancelledError:
             await self.close()
             raise
-        except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError):
+        except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError) as error:
             await self.close()
-            raise CannotConnect("Tend legacy video failed or timed out") from None
+            # Where it failed and the kind of error, without addresses.
+            raise SignalingFailed(
+                f"Tend legacy video failed while {stage} ({type(error).__name__})"
+            ) from None
         except MyQError:
             await self.close()
             raise

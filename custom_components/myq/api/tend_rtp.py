@@ -8,6 +8,14 @@ confirmed port then keeps to the address that confirmed it (_takes). A media rec
 passed on as the camera sent it. Records are the camera's encoded H.264; nothing is
 decoded here.
 
+Each camera packet comes as datagrams led by a little-endian packet number, datagram
+count and index. They are filed by index, so their order of arrival does not matter,
+and packets are passed on in order. As the app's receiver does
+(seedonk_p2psession), the video connection asks the camera's control port to send
+again what is missing from an earlier packet once a later one has begun ("SDNK_RTCP",
+1, then the packets and their missing indexes), and answers each report from the
+camera with a keepalive on the media port: a setup packet of kind 5.
+
 The same rendezvous carries the app's audio connection, with kind "A" in place of "V"
 (seedonk_p2psession_start): the camera's microphone arrives in "wa" envelopes, and
 talkback is sent on it. Sent RTP packets are split into datagrams of at most 540
@@ -17,12 +25,14 @@ bytes, each led by a little-endian message id, fragment count and fragment index
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import secrets
 import socket
 import struct
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
@@ -36,6 +46,19 @@ FRAME_TIMEOUT = 30.0
 PEER_SILENCE = 2.0
 MAX_PACKET = 2 * 1024 * 1024
 MAX_FRAGMENTS = 4096
+# Packets passed on in order: an incomplete one holds the later ones until it is
+# complete, or this many packets have begun after it, or it has waited this long.
+VIDEO_WINDOW = 8
+AUDIO_WINDOW = 2
+HOLD_SECONDS = 0.4
+# Requests to send an incomplete video packet again, the second only once two later
+# packets have begun since the first; audio is never asked for again, as in the app.
+RESEND_TRIES = 2
+RESEND_SPACING = 2
+MAX_REQUEST = 1400  # Bytes in one resend request.
+SOCKET_BUFFER = 1024 * 1024  # As the app asks for; the system may grant less.
+_NUMBERS = 0xFFFFFFFF
+_RESEND = b"SDNK_RTCP\x01"
 SEND_CHUNK = 540  # seedonk_p2psession's default MTU for each sent datagram.
 AUDIO_CLOCK = 8000  # The RTP clock of payload type 8, which the app's audio uses.
 _MAGIC = b"SDNK"
@@ -124,6 +147,22 @@ def _video_records(payload: bytes, key: bytes) -> list[bytes]:
     return records
 
 
+@dataclass(slots=True)
+class _Packet:
+    """One camera packet being filed: its datagrams by index, and requests for it."""
+
+    count: int  # 0 while nothing of it has come.
+    since: float  # When its first datagram came, or it was first missed.
+    parts: dict[int, bytes] = field(default_factory=dict)
+    size: int = 0
+    asks: int = 0
+    asked_at: int = 0  # The newest packet number when it was last asked for.
+
+    @property
+    def complete(self) -> bool:
+        return bool(self.count) and len(self.parts) == self.count
+
+
 class _Port(asyncio.DatagramProtocol):
     def __init__(self, owner: TendRtp, index: int) -> None:
         self.owner = owner
@@ -185,10 +224,12 @@ class TendRtp:
         self._ready = asyncio.Event()
         self._ended = asyncio.Event()
         self._maintenance: asyncio.Task | None = None
-        self._group: bytes | None = None
-        self._parts: list[bytes] = []
-        self._part_bytes = 0
-        self._oversize = False
+        # Packets being filed, by number; the next to pass on; one past the newest begun.
+        self._packets: dict[int, _Packet] = {}
+        self._next: int | None = None
+        self._end = 0
+        self._window = VIDEO_WINDOW if kind == b"V" else AUDIO_WINDOW
+        self._resend_tries = RESEND_TRIES if kind == b"V" else 0
         self._last_video_at = 0.0
         self._ssrc = secrets.randbits(32)
         self._remote_ssrc: int | None = None
@@ -215,6 +256,14 @@ class TendRtp:
         self.datagrams = 0
         self.other_address_setup = 0
         self.unknown_address = 0
+        # Datagrams whose header does not fit its packet; repeats and datagrams of
+        # packets already passed on; packets given up with datagrams missing; resend
+        # requests sent; and packets completed after being asked for.
+        self.invalid = 0
+        self.late = 0
+        self.abandoned = 0
+        self.resend_requests = 0
+        self.recovered = 0
         self._datagrams_at_video = 0  # Media datagrams taken as of the latest video.
         # Sending (talkback): RTP sequence, the first send's time, the datagram message id.
         self._send_sequence = secrets.randbits(16)
@@ -296,6 +345,10 @@ class TendRtp:
                 if port == 65535:
                     continue
                 sockets[1].bind(("0.0.0.0", port + 1))
+                for sock in sockets:
+                    for option in (socket.SO_RCVBUF, socket.SO_SNDBUF):
+                        with contextlib.suppress(OSError):
+                            sock.setsockopt(socket.SOL_SOCKET, option, SOCKET_BUFFER)
                 loop = asyncio.get_running_loop()
                 for index, sock in enumerate(sockets):
                     endpoint = _Port(self, index)
@@ -444,43 +497,132 @@ class TendRtp:
                 self._ready.set()
 
     def _fragment(self, data: bytes) -> None:
-        """Collect one camera packet: its datagrams share the first four header bytes.
+        """File one camera datagram by its packet number and index.
 
-        The second four header bytes are not understood, so datagrams are joined in
-        arrival order. A lost one costs that packet (its length no longer matches).
-        Reordered ones keep the length: an encrypted packet then fails to decrypt, a
-        plain one is passed on scrambled and shows as a damaged picture.
+        Its header gives the packet number, the packet's datagram count and this
+        datagram's index. Every datagram but a packet's last carries the same amount,
+        so joining them in index order rebuilds the packet.
         """
-        if len(data) < 8:
+        if len(data) <= 8:
             return
-        group = data[:4]
-        if group != self._group:
-            self._complete_packet()
-            self._group = group
-            self._oversize = False
-        if self._oversize:
+        number, count, index = struct.unpack_from("<IHH", data)
+        if not count or index >= count or count > MAX_FRAGMENTS:
+            self.invalid += 1
             return
-        if len(self._parts) >= MAX_FRAGMENTS or self._part_bytes + len(data) - 8 > MAX_PACKET:
-            self._parts.clear()
-            self._part_bytes = 0
-            self._oversize = True
+        now = time.monotonic()
+        if self._next is None:
+            self._next = self._end = number
+        if (number - self._next) & _NUMBERS > _NUMBERS >> 1:
+            self.late += 1  # Of a packet already passed on or given up.
             return
-        self._parts.append(data[8:])
-        self._part_bytes += len(data) - 8
-        if self._kind == b"A":
-            # Audio is passed on once its last fragment is in, rather than when the
-            # next packet begins: the header's fragment count and index say so.
-            count, index = struct.unpack_from("<HH", data, 4)
-            if index + 1 == count == len(self._parts):
-                self._complete_packet()
-                self._group = None
+        packet = self._packets.get(number)
+        if packet is not None and packet.count and packet.count != count:
+            self.invalid += 1
+            return
+        if packet is not None and index in packet.parts:
+            self.late += 1
+            return
+        if (packet.size if packet is not None else 0) + len(data) - 8 > MAX_PACKET:
+            self.invalid += 1
+            return
+        if packet is None:
+            packet = self._packets[number] = _Packet(count, now)
+        packet.count = count  # Set too for a packet asked for whole before any of it came.
+        packet.parts[index] = data[8:]
+        packet.size += len(data) - 8
+        # Only a datagram that fits its packet moves the newest packet on.
+        if (number - self._end) & _NUMBERS <= _NUMBERS >> 1:
+            self._end = (number + 1) & _NUMBERS
+        self._pass_on()
+        self._give_up(now)
+        if self._resend_tries:
+            self._ask_again()
 
-    def _complete_packet(self) -> None:
-        if not self._parts:
+    def _pass_on(self) -> None:
+        """Pass on the complete packets at the head of the line, in order."""
+        while self._next is not None and not self._ended.is_set():
+            packet = self._packets.get(self._next)
+            if packet is None or not packet.complete:
+                return
+            del self._packets[self._next]
+            self._next = (self._next + 1) & _NUMBERS
+            if packet.asks:
+                self.recovered += 1
+            self._complete_packet(b"".join(packet.parts[index] for index in range(packet.count)))
+
+    def _give_up(self, now: float) -> None:
+        """Move past what holds up the line once the later packets cannot wait on it.
+
+        A packet waits while fewer than the window's packets have begun after it, and
+        for HOLD_SECONDS at most. A stretch of which nothing came is stepped over in one
+        go, up to the oldest packet held.
+        """
+        while self._next is not None and self._next != self._end:
+            behind = (self._end - 1 - self._next) & _NUMBERS
+            packet = self._packets.get(self._next)
+            if packet is None:
+                if behind < self._window:
+                    return
+                step = min(
+                    [(number - self._next) & _NUMBERS for number in self._packets]
+                    + [behind - self._window + 1]
+                )
+                self._next = (self._next + step) & _NUMBERS
+            elif behind < self._window and now - packet.since < HOLD_SECONDS:
+                return
+            else:
+                del self._packets[self._next]
+                if packet.parts or packet.asks:
+                    self.abandoned += 1
+                self._next = (self._next + 1) & _NUMBERS
+            self._pass_on()
+
+    def _ask_again(self) -> None:
+        """Ask the camera for what is missing from packets older than the newest begun.
+
+        One request lists each packet once: its number, then the indexes missing, or
+        none for a packet of which nothing came. A packet is asked for at most
+        RESEND_TRIES times, again only once RESEND_SPACING later packets have begun.
+        """
+        port = self._ports[1] if len(self._ports) == 2 else None
+        if self._next is None or port is None or not port.ready or port.peer is None:
             return
-        packet = b"".join(self._parts)
-        self._parts.clear()
-        self._part_bytes = 0
+        newest = (self._end - 1) & _NUMBERS
+        entries: list[bytes] = []
+        size = len(_RESEND) + 4
+        now = time.monotonic()
+        number = self._next
+        while number != newest and number != self._end:
+            packet = self._packets.get(number)
+            if packet is None:
+                packet = self._packets[number] = _Packet(0, now)
+            if (
+                not packet.complete
+                and packet.asks < self._resend_tries
+                and (not packet.asks or (newest - packet.asked_at) & _NUMBERS >= RESEND_SPACING)
+            ):
+                missing = [index for index in range(packet.count) if index not in packet.parts]
+                entry = struct.pack(f"<IH{len(missing)}H", number, len(missing), *missing)
+                if size + len(entry) > MAX_REQUEST:
+                    entry = struct.pack("<IH", number, 0)  # Too many to list: all of it.
+                if size + len(entry) > MAX_REQUEST:
+                    break
+                entries.append(entry)
+                size += len(entry)
+                packet.asks += 1
+                packet.asked_at = newest
+            number = (number + 1) & _NUMBERS
+        if entries:
+            port.send(_RESEND + struct.pack("<I", len(entries)) + b"".join(entries), port.peer)
+            self.resend_requests += 1
+
+    def _keep_alive(self) -> None:
+        """Answer a camera report on the media port, as the app does: a kind-5 packet."""
+        port = self._ports[0] if self._ports else None
+        if port is not None and port.ready and port.peer is not None:
+            port.send(_setup_packet(5, b"\x00"), port.peer)
+
+    def _complete_packet(self, packet: bytes) -> None:
         if len(packet) < 12 or packet[0] >> 6 != 2:
             return
         self.packets += 1
@@ -538,15 +680,19 @@ class TendRtp:
 
     def _rtcp(self, data: bytes) -> None:
         offset = 0
+        reported = False
         while len(data) - offset >= 4:
             size = (int.from_bytes(data[offset + 2 : offset + 4], "big") + 1) * 4
             if data[offset] >> 6 != 2 or size > len(data) - offset:
-                return
+                break
+            reported = True
             if data[offset + 1] == 200 and size >= 20:
                 # The middle 32 bits of the sender report's NTP time.
                 self._sender_report = int.from_bytes(data[offset + 10 : offset + 14], "big")
                 self._sender_report_at = time.monotonic()
             offset += size
+        if reported:
+            self._keep_alive()
 
     def _report(self) -> bytes | None:
         if self._remote_ssrc is None:
@@ -623,7 +769,7 @@ class TendRtp:
         if self._ended.is_set():
             return
         self._ended.set()
-        self._parts.clear()
+        self._packets.clear()
         self._key = b""
         self._identity = b""
         for port in self._ports:

@@ -898,11 +898,13 @@ stream arriving another way would otherwise be joined into one packet. This
 integration follows another address only after the confirmed one has sent no
 media for two seconds.
 
-**Media.** Each camera packet is split across datagrams of at most 540 bytes of
-payload, each led by an 8-byte little-endian header: a 32-bit message number
-shared by the packet's datagrams, the number of datagrams, and this one's index
-from 0. The joined packet is an RTP packet (12-byte header) whose payload is a
-`w1` envelope:
+**Media.** Each camera packet is split across datagrams, each led by an 8-byte
+little-endian header: a 32-bit message number shared by the packet's datagrams
+and increased by one for each packet, the number of datagrams, and this one's
+index from 0. Every datagram but the last carries the same amount of payload
+(540 bytes by default in the app's sender; at most 4,088), so a receiver can
+place each by its index whatever order they arrive in. The joined packet is an
+RTP packet (12-byte header) whose payload is a `w1` envelope:
 
 | Bytes | Content |
 | --- | --- |
@@ -916,6 +918,35 @@ ciphertext, with the key from `device-info-list`. Each record is H.264 with
 Annex B start codes. Receiver reports go to the camera on the second port every
 two seconds. These modes carry video only: the camera's sound comes over its
 audio connection (see **Audio on TC cameras**).
+
+On the media port, a datagram of at most 89 bytes that starts with `SDNK` is a
+setup packet, not media. The app takes media and reports only from the address
+and port that confirmed each port, and asks for 1 MiB send and receive buffers
+on both sockets. It ends the connection when no report has come from the camera
+in two 3-second periods.
+
+**Resending lost datagrams.** The sender keeps its latest packets (by default
+twice the receiver's window) and sends datagrams again when asked. When a
+datagram of a newer packet arrives and an earlier packet in the window is still
+missing datagrams, the receiver sends a request to the sender's second port:
+
+| Bytes | Content |
+| --- | --- |
+| 0–8 | `SDNK_RTCP` |
+| 9 | `01`: resend |
+| 10–13 | Number of entries, little-endian |
+| 14– | Entries: the message number (32 bits), a count n (16 bits), then n datagram indexes (16 bits each), all little-endian. n = 0 asks for every datagram of that packet, as when none of it arrived. |
+
+Resent datagrams come to the first port with their original headers. The app's
+window holds as many packets as the camera's highest frame rate (20 when it
+lists none). For video it asks once for each incomplete packet, and for audio
+not at all; with more tries allowed, it asks again only after two newer packets
+have arrived. It passes packets on in order, so a later complete packet waits
+until the earlier one is complete or falls out of the window.
+
+**Keepalive.** Each time a report arrives from the camera, the receiver sends
+the camera's media port a 21-byte setup packet of kind 5 whose one-byte body is
+zero: `SDNK`, `01 00 00 05`, eight zero bytes, length `00 00 00 01`, then `00`.
 
 **TLS video channel (mode 0).** The login answer names the channel as
 `video-channel-host` with `video-channel-port-tls`, or as lines

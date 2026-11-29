@@ -28,7 +28,7 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
-from .errors import CannotConnect, MyQError
+from .errors import CannotConnect, MyQError, SignalingFailed
 from .live_audio import CODEC_NAMES, LiveAudio
 from .mpegts import CLOCK, TsMuxer
 
@@ -106,11 +106,19 @@ def _media_counts(media: Any) -> dict[str, Any]:
         "camera_packets": getattr(media, "packets", None),
         # Packets the camera numbered that never arrived (UDP only).
         "lost_packets": getattr(media, "lost", None),
-        # Packets that arrived but could not be read; of those, the ones missing
-        # datagrams, and the ones with datagrams of another packet joined in.
+        # Packets that arrived whole but could not be read; of those, the ones shorter
+        # and longer than their envelope says.
         "unreadable_packets": getattr(media, "unreadable", None),
         "incomplete_packets": getattr(media, "incomplete", None),
         "overfull_packets": getattr(media, "overfull", None),
+        # Packets the camera was asked to send again, and those completed that way; and
+        # packets given up with datagrams still missing.
+        "resend_requests": getattr(media, "resend_requests", None),
+        "recovered_packets": getattr(media, "recovered", None),
+        "abandoned_packets": getattr(media, "abandoned", None),
+        # Datagrams repeated or too late, and those whose header did not fit.
+        "late_datagrams": getattr(media, "late", None),
+        "invalid_datagrams": getattr(media, "invalid", None),
         # Video datagrams set aside as another of the camera's addresses sent them.
         "other_address_datagrams": getattr(media, "other_address", None),
         # The camera's setup packets from another address, left unanswered once the
@@ -231,8 +239,11 @@ class TendSource:
         self.recent_sessions: list[dict[str, Any]] = []
         # Records, keyframes and unplayable keyframes as the session opened.
         self._counts_at_open = (0, 0, 0)
-        # Starts that failed, by reason: the next session that starts clears last_error.
+        # Starts that failed, by reason, and the latest few: the next session that
+        # starts clears last_error.
         self.start_failures: dict[str, int] = {}
+        self.recent_start_failures: list[dict[str, Any]] = []
+        self._attempt_at = 0.0  # When the latest attempt to open a session began.
         # The latest start: when it was asked for, seconds until the session opened,
         # and seconds until its first video. A player sees nothing before that video:
         # go2rtc answers a WebRTC offer only once it has read the stream's tracks.
@@ -262,6 +273,7 @@ class TendSource:
             "session_ends": dict(self.session_ends),
             "recent_sessions": [dict(ended) for ended in self.recent_sessions],
             "start_failures": dict(self.start_failures),
+            "recent_start_failures": [dict(failure) for failure in self.recent_start_failures],
             "start_seconds": self.start_seconds,
             "first_video_after": self.first_video_after,
             "records": self.records,
@@ -376,7 +388,7 @@ class TendSource:
                     async with asyncio.timeout(START_TIMEOUT):
                         # Awaited directly: a cancellation lands inside the opener,
                         # which then cleans up after itself; no result can be lost.
-                        session = await self._open_session(self._record, self._audio_frame)
+                        session = await self._open()
                 except TimeoutError:
                     message = "The camera did not start sending video in time"
                     self._start_failed(message)
@@ -409,9 +421,35 @@ class TendSource:
         self.last_error = message
         self._retry_at = time.monotonic() + RETRY_SECONDS
 
-    def _start_failed(self, message: str) -> None:
+    async def _open(self) -> VideoSession:
+        """Open the camera session, once more at once if the camera service dropped it.
+
+        A start that lost its connection to Tend's camera service, or timed out on it,
+        usually works when tried again straight away, so players are not turned away
+        for the first one.
+        """
+        self._attempt_at = time.monotonic()
+        try:
+            return await self._open_session(self._record, self._audio_frame)
+        except SignalingFailed as error:
+            self._note_start_failure(str(error), retried=True)
+        self._attempt_at = time.monotonic()
+        return await self._open_session(self._record, self._audio_frame)
+
+    def _note_start_failure(self, message: str, *, retried: bool = False) -> None:
         if message in self.start_failures or len(self.start_failures) < MAX_END_REASONS:
             self.start_failures[message] = self.start_failures.get(message, 0) + 1
+        failure = {
+            "failed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "seconds": round(max(0.0, time.monotonic() - self._attempt_at), 1),
+            "reason": message,
+            # Tried again at once, rather than turning the players away.
+            "retried": retried,
+        }
+        self.recent_start_failures = [failure, *self.recent_start_failures][:RECENT_SESSIONS]
+
+    def _start_failed(self, message: str) -> None:
+        self._note_start_failure(message)
         self._failed(message)
 
     def _unsubscribe(self, reader: _Reader) -> None:
