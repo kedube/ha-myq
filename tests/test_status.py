@@ -245,10 +245,12 @@ def shared(monitor, monkeypatch):
             self.on_status = on_status
             self.ended = asyncio.Event()
             self.connected = False
+            self.sign_in_step = None
             connections.append(self)
 
         async def open(self, token):
             if Connection.failures:
+                self.sign_in_step = "connecting to the front door"
                 raise Connection.failures.pop(0)
             self.connected = True
             opened.put_nowait(self)
@@ -300,7 +302,9 @@ async def test_a_live_view_does_not_wait_out_the_pause_between_attempts(shared, 
     await subject.start()
     async with asyncio.timeout(1):
         await paused.wait()
-    assert subject.last_error == "Tend camera status connection failed or timed out"
+    assert subject.last_error == (
+        "Tend camera status connection failed while connecting to the front door (OSError)"
+    )
     async with asyncio.timeout(1):
         connection = await subject.live_connection()
     assert connection.connected and await opened.get() is connection
@@ -324,10 +328,52 @@ async def test_a_live_view_learns_at_once_that_the_connection_failed(shared, mon
     async with asyncio.timeout(1):
         await paused.wait()
     paused.clear()
-    with pytest.raises(CannotConnect, match="failed or timed out"):
+    with pytest.raises(CannotConnect, match="failed while connecting to the front door"):
         async with asyncio.timeout(1):
             await subject.live_connection()
     await subject.close()
+
+
+async def test_the_latest_sign_in_attempts_are_kept_for_diagnostics(shared, monkeypatch):
+    subject, opened, _connections, connection_class, _changes = shared
+    monkeypatch.setattr(status, "MIN_RECONNECT_SECONDS", 0)
+    connection_class.failures = [TimeoutError()]
+    await subject.start()
+    async with asyncio.timeout(1):
+        first = await opened.get()
+    first.ended.set()  # The service drops the connection.
+    async with asyncio.timeout(1):
+        await opened.get()
+    await subject.close()
+    attempts = subject.recent_attempts
+    assert [attempt["result"] for attempt in attempts] == [
+        "connected",
+        "connected",
+        "Tend camera status connection failed while connecting to the front door (TimeoutError)",
+    ]
+    assert [attempt.get("ended") for attempt in attempts] == [
+        "stopped",
+        "Tend camera status connection ended",
+        None,
+    ]
+    assert all(attempt["started_at"].endswith("+00:00") for attempt in attempts)
+    assert all(isinstance(attempt["seconds"], float) for attempt in attempts)
+    assert isinstance(attempts[1]["ended_after"], float) and "ended_after" not in attempts[2]
+    attempts[0]["result"] = "changed"  # A copy: diagnostics cannot alter the record.
+    assert subject.recent_attempts[0]["result"] == "connected"
+
+
+async def test_only_the_latest_sign_in_attempts_are_kept(shared, monkeypatch):
+    subject, opened, _connections, connection_class, _changes = shared
+    monkeypatch.setattr(status, "MIN_RECONNECT_SECONDS", 0)
+    connection_class.failures = [OSError()] * (status.RECENT_ATTEMPTS + 2)
+    await subject.start()
+    async with asyncio.timeout(1):
+        await opened.get()
+    await subject.close()
+    attempts = subject.recent_attempts
+    assert len(attempts) == status.RECENT_ATTEMPTS
+    assert attempts[0]["result"] == "connected"
 
 
 async def test_the_connection_follows_whether_the_account_has_tc_cameras(shared, monitor):

@@ -252,6 +252,20 @@ def _redirect(response: Frame, login: dict[str, str], current_port: int) -> tupl
     return host, port
 
 
+def sign_in_failure(subject: str, step: str | None, error: BaseException) -> str:
+    """The sign-in step a network failure stopped at, and its kind, without addresses."""
+    if step is None:
+        return f"{subject} failed or timed out"
+    return f"{subject} failed while {step} ({type(error).__name__})"
+
+
+def _server(redirects: int) -> str:
+    """Who a sign-in is talking to: the front door, then the broker it redirects to."""
+    if not redirects:
+        return "the front door"
+    return "the broker" if redirects == 1 else f"broker {redirects}"
+
+
 def _text(data: bytes) -> str:
     return data.decode("utf-8", "replace")
 
@@ -300,6 +314,8 @@ class TendSession:
         self._video_alias = ""
         self._requested = False
         self._authenticated = False
+        # The sign-in step under way, kept once a sign-in fails, for its error's text.
+        self.sign_in_step: str | None = None
         self._tasks: list[asyncio.Task] = []
         self._closed: asyncio.Future | None = None
         self._failure: MyQError | None = None
@@ -472,7 +488,9 @@ class TendSession:
         async with asyncio.timeout(LOGIN_TIMEOUT):
             host, port = HOST, PORT
             for attempt in range(4):
+                self.sign_in_step = f"connecting to {_server(attempt)}"
                 await self._connect(host, port)
+                self.sign_in_step = f"waiting for {_server(attempt)}'s answer"
                 await self._send(
                     519,
                     options=properties(self._client_properties(access_token)),
@@ -490,6 +508,7 @@ class TendSession:
                 raise AccessDenied("Tend camera login was rejected")
             self._sender, self._recipient = response.sender, response.recipient
             self._authenticated = True
+            self.sign_in_step = None
             self._logged_in(login)
 
     async def _read_frame(self) -> Frame:
@@ -715,9 +734,11 @@ class TendStatusSession(TendSession):
         except asyncio.CancelledError:
             await self.close()
             raise
-        except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError):
+        except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError) as error:
             await self.close()
-            raise CannotConnect("Tend camera status connection failed or timed out") from None
+            raise CannotConnect(
+                sign_in_failure("Tend camera status connection", self.sign_in_step, error)
+            ) from None
         except MyQError:
             await self.close()
             raise

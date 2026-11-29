@@ -577,6 +577,7 @@ async def test_diagnostics_name_the_route_without_identifiers(hass, tend_camera)
         "may_be_asleep",
     }
     assert "camera_status_connected" in data and "camera_status_error" in data
+    assert isinstance(data["camera_status_attempts"], list)
     for private in ("TC-TEST-CAMERA", "owner:camera", "OPENER-1", "test-account"):
         assert private not in str(data)
 

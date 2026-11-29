@@ -60,6 +60,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
         # The idle Tend connection uses the same login as live video.
         "camera_status_connected": getattr(monitor, "connected", None),
         "camera_status_error": getattr(monitor, "last_error", None),
+        # Its latest sign-in attempts: when, how long, how each turned out and ended.
+        "camera_status_attempts": getattr(monitor, "recent_attempts", None),
         "devices": [
             {
                 "device_type": device.device_type,

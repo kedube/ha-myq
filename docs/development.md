@@ -190,7 +190,10 @@ Live video takes one of two paths in `camera.py`:
   video or audio request is outstanding on it at a time, as the camera's answer
   can name only the account. A view that cannot get the connection within
   `LIVE_CONNECT_SECONDS` signs in with a connection of its own. Camera commands
-  keep their own short sign-in in the app's profile.
+  keep their own short sign-in in the app's profile. A sign-in records the step
+  it is on (`TendSession.sign_in_step`), which a network failure's message
+  names, and the monitor keeps its latest attempts for diagnostics
+  (`recent_attempts`).
 - **WebRTC cameras** (`MyQCamera`) answer Home Assistant's WebRTC offers
   themselves: `LiveSession` opens the KVS session with an aiortc peer and relays
   it to up to four browser peers.

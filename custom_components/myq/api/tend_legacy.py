@@ -692,8 +692,12 @@ class LegacyTendSession(TendSession):
             await self.close()
             raise
         except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError) as error:
+            # Where it failed and the kind of error, without addresses; for a sign-in of
+            # its own, the step it stopped at.
+            step = self._connection.sign_in_step if self._connection is not None else None
             await self.close()
-            # Where it failed and the kind of error, without addresses.
+            if stage == "signing in" and step is not None:
+                stage = f"signing in: {step}"
             raise SignalingFailed(
                 f"Tend legacy video failed while {stage} ({type(error).__name__})"
             ) from None

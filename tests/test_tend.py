@@ -594,6 +594,46 @@ async def test_broker_certificate_is_checked_against_the_front_door_name(monkeyp
     ]
 
 
+async def test_a_stalled_sign_in_says_which_step_it_stopped_at(monkeypatch):
+    monkeypatch.setattr(tend, "LOGIN_TIMEOUT", 0.05)
+    writer = MagicMock(drain=AsyncMock(), wait_closed=AsyncMock())
+
+    async def sign_in(answers, stall_at=None):
+        session = TendStatusSession({"cam"}, lambda alias: None)
+        reader = stream(*answers)
+
+        async def connect(host, port):
+            if host == stall_at:
+                await asyncio.Event().wait()
+            session._reader, session._writer = reader, writer
+
+        monkeypatch.setattr(session, "_connect", connect)
+        with pytest.raises(CannotConnect) as failed:
+            await session.subscribe("secret")
+        return str(failed.value)
+
+    def failure(step):
+        return f"Tend camera status connection failed while {step} (TimeoutError)"
+
+    assert await sign_in([]) == failure("waiting for the front door's answer")
+    redirect = wire(519, data=b"redirectHost=b159.broker.tend-us.tendplatform.com\n")
+    broker = "b159.broker.tend-us.tendplatform.com"
+    assert await sign_in([redirect], broker) == failure("connecting to the broker")
+    assert await sign_in([redirect]) == failure("waiting for the broker's answer")
+    assert await sign_in([redirect] * 2) == failure("waiting for broker 2's answer")
+
+
+async def test_a_sign_in_that_worked_names_no_step(monkeypatch):
+    session, _, _, _ = fake_session(
+        monkeypatch,
+        wire(519, data=b"alias=user\n"),
+        wire(438, options=b'{"kvs":{}}', data=b"accept-video-receive|cam|12|"),
+    )
+    await session.start("cam", "secret")
+    assert session.sign_in_step is None
+    await session.close()
+
+
 async def test_login_answer_is_found_behind_unrelated_broker_frames(monkeypatch):
     session, _, writer, _ = fake_session(
         monkeypatch,

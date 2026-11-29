@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A failed sign-in to MyQ's camera service says which step it stopped at:
+  connecting to the front door or to the broker it sends the sign-in on to, or
+  waiting for either's answer. This shows in a TC camera's start failures and in
+  the camera status connection's errors.
+- The diagnostics list the camera status connection's latest sign-in attempts
+  (`camera_status_attempts`). Each lists when it began, how long it took and its
+  result. For one that connected, it also lists how long the connection lasted
+  and why it ended.
+
 ## [0.31] - 2026-11-29
 
 ### Fixed

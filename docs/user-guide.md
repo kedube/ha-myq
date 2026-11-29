@@ -249,8 +249,11 @@ the load on the Home Assistant host is small.
   `The camera sent no video`.
 - A start that loses its connection to MyQ's camera service, or times out on
   it, is tried again once straight away, so the player keeps waiting. The
-  reason names where it failed, such as `Tend legacy video failed while signing
-  in (TimeoutError)`.
+  reason names where it failed. For a sign-in, it also names the step it
+  stopped at, such as `Tend legacy video failed while signing in: waiting for
+  the broker's answer (TimeoutError)`. A sign-in connects to MyQ's front door,
+  which sends it on to a broker. The step is connecting to either, or waiting
+  for its answer. The status connection's errors name the step the same way.
 - If the camera can't be reached, or a session ends by itself, Home Assistant's
   player shows an error and may retry. The integration waits 15 seconds before
   the next camera session, writes each reason to the log once with the camera's
@@ -415,10 +418,21 @@ you browse its speaker. Those sounds also play on cameras on the WebRTC route.
 
 ### Status updates
 
-While no live view is open, the integration keeps a read-only connection to
-MyQ's video service. When a camera reports a change, its details are read again,
-at most once a minute per camera. This connection never wakes a camera or opens
-video, and polling continues alongside it.
+The integration keeps a connection to MyQ's video service. When a camera
+reports a change, its details are read again, at most once a minute per camera.
+For an account with TC cameras, live video runs over this connection too, so it
+stays open while video plays. Otherwise it is read-only and closes while a live
+view is open. On its own it never wakes a camera or opens video, and polling
+continues alongside it.
+
+The integration's diagnostics show whether the connection is up
+(`camera_status_connected`), its last error (`camera_status_error`), and its
+latest 8 sign-in attempts (`camera_status_attempts`), the latest first. Each
+lists when it began (UTC), how many seconds it took, and its result:
+`connected`, or why not. For one that connected, it also lists how many seconds
+the connection lasted (`ended_after`) and why it ended (`ended`): `stopped` when
+the integration closed it, `closed` when the account's cameras changed, or the
+reason it broke.
 
 ## Recordings
 
@@ -504,8 +518,9 @@ installation and Bluetooth-only lock operations are done in the MyQ app.
   feature flags, which video and audio modes a TC camera tried and which ones it
   used, which way its video comes and how many video packets went missing or
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took
-  to begin, how many players were told of the sound when they started, and the
-  last live-video error. They leave out tokens, names, serial numbers, account IDs,
+  to begin, how many players were told of the sound when they started, the
+  last live-video error, and the camera status connection's recent sign-in
+  attempts. They leave out tokens, names, serial numbers, account IDs,
   addresses and camera payloads.
 - **Tokens** are stored in Home Assistant's configuration entry storage and are
   included in backups. Passwords, debug tokens and verification codes are not

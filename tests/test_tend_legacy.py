@@ -825,6 +825,21 @@ async def test_a_broken_connection_says_where_the_start_failed(monkeypatch):
     assert str(failed.value) == "Tend legacy video failed while starting video (TimeoutError)"
 
 
+async def test_a_view_signing_in_for_itself_says_which_step_stalled(monkeypatch):
+    monkeypatch.setattr(tend, "LOGIN_TIMEOUT", 0.05)
+
+    async def stall(self, host, port):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(tend_legacy.TendConnection, "_connect", stall)
+    session = LegacyTendSession()
+    with pytest.raises(SignalingFailed) as failed:
+        await session.start("owner:camera", "token")
+    assert str(failed.value) == (
+        "Tend legacy video failed while signing in: connecting to the front door (TimeoutError)"
+    )
+
+
 GARAGE = "owner:garage,AES=abcdef1234567890+LIP=192.168.1.21+GSN=OPENER-2"
 
 

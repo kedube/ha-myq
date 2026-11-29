@@ -8,8 +8,11 @@ feed, paused while native live views exist.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Any
 
 from .client import Client
 from .errors import (
@@ -20,7 +23,7 @@ from .errors import (
     ProtocolError,
     RateLimited,
 )
-from .tend import TendStatusSession, _alias
+from .tend import TendStatusSession, _alias, sign_in_failure
 from .tend_legacy import TendConnection
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +31,7 @@ MIN_RECONNECT_SECONDS = 60
 MAX_RECONNECT_SECONDS = 900
 # How long a live view waits for the shared connection to sign in when it is down.
 LIVE_CONNECT_SECONDS = 25
+RECENT_ATTEMPTS = 8  # Sign-in attempts kept for diagnostics, the latest first.
 
 
 class CameraStatusMonitor:
@@ -60,10 +64,26 @@ class CameraStatusMonitor:
         self._state = asyncio.Condition()
         # This integration's own error text, for diagnostics.
         self.last_error: str | None = None
+        # The latest sign-in attempts: when each began (UTC), how long it took, how it
+        # turned out, and for one that connected, how long it lasted and why it ended.
+        self._recent_attempts: list[dict[str, Any]] = []
 
     @property
     def connected(self) -> bool:
         return self._session is not None and self._session.connected
+
+    @property
+    def recent_attempts(self) -> list[dict[str, Any]]:
+        return [dict(attempt) for attempt in self._recent_attempts]
+
+    def _record(self, attempt: dict[str, Any], since: float, text: str) -> None:
+        """An attempt's sign-in result, or once it had connected, how it ended."""
+        seconds = round(max(0.0, time.monotonic() - since), 1)
+        if attempt["result"] is None:
+            attempt.update(seconds=seconds, result=text)
+            self._recent_attempts = [attempt, *self._recent_attempts][:RECENT_ATTEMPTS]
+        else:
+            attempt.update(ended_after=seconds, ended=text)
 
     def update_aliases(self, aliases: set[str]) -> None:
         if len(aliases) > 4096:
@@ -224,6 +244,12 @@ class CameraStatusMonitor:
                 session: TendStatusSession | TendConnection | None = None
                 retry_after = 0.0
                 replaced = False
+                attempt: dict[str, Any] = {
+                    "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                    "seconds": None,
+                    "result": None,
+                }
+                since = time.monotonic()
                 try:
                     token = await self.client.auth.access_token()
                     # Inventory may disappear while token refresh is pending.
@@ -233,27 +259,41 @@ class CameraStatusMonitor:
                         session = self._session = TendConnection(self._status)
                         try:
                             await session.open(token)
-                        except (OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError):
+                        except (
+                            OSError,
+                            TimeoutError,
+                            UnicodeError,
+                            asyncio.IncompleteReadError,
+                        ) as error:
                             raise CannotConnect(
-                                "Tend camera status connection failed or timed out"
+                                sign_in_failure(
+                                    "Tend camera status connection", session.sign_in_step, error
+                                )
                             ) from None
                     else:
                         session = self._session = TendStatusSession(self._aliases, self._status)
                         await session.subscribe(token)
                     self.last_error = None
+                    self._record(attempt, since, "connected")
+                    since = time.monotonic()
                     # A login that worked ends the run of failures: the next drop
                     # reconnects after the shortest pause, not the longest reached.
                     delay = MIN_RECONNECT_SECONDS
                     await self._settle(ended=False)
                     await self._watch(session)
+                    self._record(attempt, since, "closed")
                     replaced = True
                 except asyncio.CancelledError:
+                    if session is not None:  # Paused or closed once it had begun.
+                        self._record(attempt, since, "stopped")
                     raise
                 except AuthenticationError as error:
+                    self._record(attempt, since, str(error))
                     self._auth_failed = True
                     await self._report(error)
                     return
                 except MyQError as error:
+                    self._record(attempt, since, str(error))
                     if isinstance(error, RateLimited):
                         retry_after = error.retry_after
                     elif isinstance(error, AccessDenied):
@@ -264,6 +304,7 @@ class CameraStatusMonitor:
                 except Exception:
                     # A defect here would otherwise retry forever without a trace.
                     _LOGGER.exception("Unexpected error in the camera status connection")
+                    self._record(attempt, since, "Tend camera status connection failed")
                     await self._report(CannotConnect("Tend camera status connection failed"))
                 finally:
                     if session is not None:
