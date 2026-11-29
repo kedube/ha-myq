@@ -170,8 +170,8 @@ async def test_tend_access_denial_waits_for_the_maximum_backoff(monitor, monkeyp
         if not seconds:  # Plain event-loop yields are unaffected.
             return await real_sleep(seconds, *args, **kwargs)
         delays.append(seconds)
-        await subject.close()  # Stop after recording the first reconnect delay.
         backed_off.set()
+        await asyncio.Event().wait()  # The pause lasts until the monitor is closed.
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     subject.update_aliases({"camera"})
@@ -182,6 +182,7 @@ async def test_tend_access_denial_waits_for_the_maximum_backoff(monitor, monkeyp
     first.ended.set()
     async with asyncio.timeout(1):
         await backed_off.wait()
+    await subject.close()
     assert delays == [status.MAX_RECONNECT_SECONDS]
 
 
@@ -228,3 +229,123 @@ async def test_defect_in_the_status_connection_is_logged_not_swallowed(monkeypat
     assert "Unexpected error in the camera status connection" in caplog.text
     assert "RuntimeError: a defect" in caplog.text
     assert subject.last_error == "Tend camera status connection failed"
+
+
+@pytest.fixture
+def shared(monitor, monkeypatch):
+    """The monitor of an account with TC cameras, on fake shared connections."""
+    subject, _connected, _instances, changes, client = monitor
+    opened = asyncio.Queue()
+    connections = []
+
+    class Connection:
+        failures: list[Exception] = []
+
+        def __init__(self, on_status=None):
+            self.on_status = on_status
+            self.ended = asyncio.Event()
+            self.connected = False
+            connections.append(self)
+
+        async def open(self, token):
+            if Connection.failures:
+                raise Connection.failures.pop(0)
+            self.connected = True
+            opened.put_nowait(self)
+
+        def update_aliases(self, aliases):
+            pass
+
+        async def wait_closed(self):
+            await self.ended.wait()
+
+        async def close(self):
+            self.connected = False
+            self.ended.set()
+
+    monkeypatch.setattr(status, "TendConnection", Connection)
+    client.auth.access_token = AsyncMock(return_value="token")
+    subject.set_legacy_video(True)
+    subject.update_aliases({"camera"})
+    return subject, opened, connections, Connection, changes
+
+
+async def test_with_tc_cameras_live_video_shares_the_status_connection(shared):
+    subject, opened, _connections, _connection_class, changes = shared
+    await subject.start()
+    async with asyncio.timeout(1):
+        connection = await opened.get()
+    assert await subject.live_connection() is connection
+    connection.on_status("camera")
+    assert changes == ["camera"]
+    # Commands keep their own sign-in in the app's profile.
+    assert not await subject.command("camera", "trigger-siren-action", (("31", "01"),))
+    await subject.close()
+    assert not connection.connected
+
+
+async def test_a_live_view_does_not_wait_out_the_pause_between_attempts(shared, monkeypatch):
+    subject, opened, _connections, connection_class, _changes = shared
+    connection_class.failures = [OSError("unreachable")]
+    paused = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds, *args, **kwargs):
+        if not seconds:
+            return await real_sleep(seconds, *args, **kwargs)
+        paused.set()
+        await asyncio.Event().wait()  # A pause no test would wait out.
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    await subject.start()
+    async with asyncio.timeout(1):
+        await paused.wait()
+    assert subject.last_error == "Tend camera status connection failed or timed out"
+    async with asyncio.timeout(1):
+        connection = await subject.live_connection()
+    assert connection.connected and await opened.get() is connection
+    await subject.close()
+
+
+async def test_a_live_view_learns_at_once_that_the_connection_failed(shared, monkeypatch):
+    subject, _opened, _connections, connection_class, _changes = shared
+    connection_class.failures = [OSError("unreachable"), OSError("still unreachable")]
+    real_sleep = asyncio.sleep
+    paused = asyncio.Event()
+
+    async def sleep(seconds, *args, **kwargs):
+        if not seconds:
+            return await real_sleep(seconds, *args, **kwargs)
+        paused.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    await subject.start()
+    async with asyncio.timeout(1):
+        await paused.wait()
+    paused.clear()
+    with pytest.raises(CannotConnect, match="failed or timed out"):
+        async with asyncio.timeout(1):
+            await subject.live_connection()
+    await subject.close()
+
+
+async def test_the_connection_follows_whether_the_account_has_tc_cameras(shared, monitor):
+    subject, opened, _connections, _connection_class, _changes = shared
+    _subject, status_connected, _instances, _status_changes, _client = monitor
+    await subject.start()
+    async with asyncio.timeout(1):
+        connection = await opened.get()
+    subject.set_legacy_video(False)  # No TC cameras left: the status feed of before.
+    async with asyncio.timeout(1):
+        await status_connected.get()
+    assert not connection.connected
+    with pytest.raises(CannotConnect):
+        await subject.live_connection()
+    await subject.close()
+
+
+async def test_live_connection_needs_a_running_monitor(shared):
+    subject, _opened, _connections, _connection_class, _changes = shared
+    with pytest.raises(CannotConnect, match="not running"):
+        await subject.live_connection()

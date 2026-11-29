@@ -766,7 +766,11 @@ There are two live-video routes:
 | `cap.cam.kvsWebRTC` true | Mode 12: WebRTC through Amazon Kinesis Video Streams (KVS) |
 
 Both start the same way: read the details, wake the camera if it needs it, log
-in to Tend, and send a `require-video-send` command:
+in to Tend, and send a `require-video-send` command. The app keeps one login for
+everything: status, commands, and the TC route's video and audio requests all go
+over it, each command naming its camera in `CX_DSTID`. A camera's answer can
+name only the account, so this integration has one request outstanding on it at
+a time:
 
 ```text
 require-video-send|<source alias>|<mode>|

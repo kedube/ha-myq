@@ -12,6 +12,11 @@ listing RTP11=1; only for a camera listing RTP=1), then Tend's TLS video channel
 As in the app (VideoCallManager.connect), a live view opens the camera's audio
 connection alongside its video: the camera's microphone arrives on it, and talkback
 is sent over it.
+
+As the app's ConnectionManager does, one signed-in connection (TendConnection) can
+carry the account's camera status and every live view and talkback on it: a view
+attaches to it instead of signing in. A view that has no connection to attach to
+opens one of its own, and closes it with itself.
 """
 
 import asyncio
@@ -33,12 +38,14 @@ from .errors import (
 from .live_audio import CODEC_NAMES
 from .tend import (
     HANDSHAKE_TIMEOUT,
+    MAX_NAKS,
     WAKEUP_ANSWER_TIMEOUT,
     Frame,
     TendSession,
     _alias,
     denial,
     parse_properties,
+    properties,
 )
 from .tend_channel import JOIN_AUDIO, TendChannel, channel_address
 from .tend_rtp import TendRtp
@@ -178,84 +185,42 @@ def _texts(frame: Frame) -> list[bytes]:
     return texts
 
 
-class LegacyTendSession(TendSession):
-    """A TC camera video session: TLS signaling plus UDP ports or a TLS video channel.
+class TendConnection(TendSession):
+    """One signed-in Tend connection, shared as the app's ConnectionManager is.
 
-    ``on_video`` receives each encoded H.264 record as the camera sent it.
+    It signs in with the client profile TC cameras are known to answer for mode 9,
+    whose answer lists the account's cameras (device-info-list). The account's camera
+    status arrives on it (``on_status``), and live views and talkback attach to it.
+    Only one video or audio request is outstanding on it at a time (``request_lock``):
+    a camera's answer may name only the account, not the camera it comes from.
     """
 
-    def __init__(self, openers: Iterable[str] = ()) -> None:
+    def __init__(self, on_status: Callable[[str], None] | None = None) -> None:
         super().__init__()
-        self._video_mode = 9
-        self._openers = frozenset(openers)
-        self._inventory = ""
-        self._media: TendRtp | TendChannel | None = None
-        self._offer: asyncio.Future[tuple[str, int] | None] | None = None
-        self._audio_offer: asyncio.Future[tuple[str, int] | None] | None = None
-        self._audio_mode = 9
-        self._legacy_cleanup: asyncio.Task | None = None
-        self._login_recipient = 0
-        self._video_channel: tuple[str, int] | None = None
-        self._audio_channel: tuple[str, int] | None = None
-        self._row: dict[str, str] = {}
-        self._camera_ip = ""
-        self._key = b""
-        self._tried: list[int] = []
-        self.on_video: Callable[[bytes], None] | None = None
-        self.on_audio: AudioCallback | None = None
-        # Open the camera's audio connection along with its video, as a live view does.
-        self.listen = False
-        self.audio_error: str | None = None
-        self._audio_link: AudioLink | None = None
-        self._audio_task: asyncio.Task | None = None
-        # One audio request at a time: the camera's answer names no request.
-        self._audio_lock = asyncio.Lock()
-        self._audio_heard: set[int] = set()
-        # Modes MyQ lists as failing for this camera (enable_connection_mode_override).
-        self.skip_modes: frozenset[int] = frozenset()
+        self._on_status_alias = on_status
+        self.inventory = ""
+        self.video_channel: tuple[str, int] | None = None
+        self.audio_channel: tuple[str, int] | None = None
+        self.login_recipient = 0
+        self.request_lock = asyncio.Lock()
+        self._views: set[LegacyTendSession] = set()
 
     @property
-    def media(self) -> TendRtp | TendChannel | None:
-        return self._media
+    def user_alias(self) -> str:
+        return self._user_alias
 
     @property
-    def speaker_codecs(self) -> list[str]:
-        """The talkback codecs the camera's row lists (SPKCDLIST, "opus:g711")."""
-        listed = self._row.get("SPKCDLIST", "")
-        return sorted(
-            {name.strip().lower() for name in listed.split(":") if _CODEC.fullmatch(name.strip())}
-        )[:8]
+    def sender(self) -> bytes:
+        return self._sender
 
     @property
-    def transport(self) -> dict[str, Any]:
-        """How video and audio were reached, for diagnostics: no addresses."""
-        link = self._audio_link
-        return {
-            "video_mode": self._video_mode if self._media is not None else None,
-            "modes_tried": list(self._tried),
-            "modes_skipped": sorted(self.skip_modes),
-            "camera_lists_rtp": self._row.get("RTP") == "1",
-            "camera_lists_rtp11": self._row.get("RTP11") == "1",
-            "camera_has_key": bool(self._key),
-            "video_channel_offered": self._video_channel is not None,
-            "speaker_codecs_listed": self.speaker_codecs if self._row else None,
-            "wakeup": self.wakeup,
-            # Whether the camera's sound was asked for: its audio connection.
-            "sound": self.listen,
-            "audio_mode": link.mode if link is not None else None,
-            "audio_frames": link.frames if link is not None else 0,
-            "audio_codecs": sorted(CODEC_NAMES.get(code, str(code)) for code in self._audio_heard),
-            "audio_error": self.audio_error,
-        }
-
-    @property
-    def audio_pending(self) -> bool:
-        """The camera's audio was asked for and has neither arrived nor failed."""
-        return self.listen and self.audio_error is None and not self._audio_heard
+    def views(self) -> int:
+        return len(self._views)
 
     def _client_properties(self, access_token: str) -> dict[str, str]:
         # The client profile TC cameras are known to answer for mode 9. The app's own
-        # profile (SDK 6) belongs to its KVS WebRTC negotiation.
+        # profile (SDK 6) belongs to its KVS WebRTC negotiation, and its answer lists
+        # cameras differently.
         return {
             "partner-id": "myQ",
             "CX_UNAME": "",
@@ -289,13 +254,215 @@ class LegacyTendSession(TendSession):
     def _logged_in(self, login: dict[str, str]) -> None:
         alias = login.get("alias")
         self._user_alias = _alias(alias) if alias else ""
-        self._inventory = login.get("device-info-list", "")
+        self.inventory = login.get("device-info-list", "")
         # The video and audio channels (mode 0) are joined with the login's identity.
-        self._video_channel = channel_address(login, "video")
-        self._audio_channel = channel_address(login, "audio")
-        self._login_recipient = self._recipient
+        self.video_channel = channel_address(login, "video")
+        self.audio_channel = channel_address(login, "audio")
+        self.login_recipient = self._recipient
         # Working clients leave the header's routing field zero after login.
         self._recipient = 0
+
+    async def open(self, access_token: str) -> None:
+        """Sign in and keep the connection read and alive until it is closed.
+
+        A network failure is raised as it is, for the caller to name.
+        """
+        if self._closed is not None:
+            raise ProtocolError("A Tend connection cannot be reused")
+        if not isinstance(access_token, str) or not 1 <= len(access_token) <= 16384:
+            raise ProtocolError("Missing or invalid MyQ camera access token")
+        self._closed = asyncio.get_running_loop().create_future()
+        try:
+            await self._login(access_token)
+        except BaseException:
+            await self.close()
+            raise
+        self._tasks = [
+            asyncio.create_task(self._listen()),
+            asyncio.create_task(self._keepalive()),
+        ]
+
+    def update_aliases(self, aliases: set[str]) -> None:
+        """Status for every camera on the account arrives here; the owner filters it."""
+
+    def attach(self, view: "LegacyTendSession") -> None:
+        if not self.connected:
+            raise CannotConnect("The camera connection is not open")
+        self._views.add(view)
+
+    def detach(self, view: "LegacyTendSession") -> None:
+        self._views.discard(view)
+
+    async def command(
+        self, text: str, *, device_alias: str, correlation: str | None = None
+    ) -> None:
+        """Send one command to a camera; a socket write is not the camera's answer."""
+        await self._send(
+            411,
+            options=properties(
+                {"CX_DSTID": device_alias, "CorrelationID": correlation or str(uuid.uuid4())}
+            ),
+            data=text.encode("utf-8"),
+        )
+
+    def _dispatch(self, frame: Frame, text: bytes) -> None:
+        if text.startswith(b"kick-out"):
+            raise AccessDenied("Tend camera connection was denied or ended")
+        if text.startswith(_STATUS):
+            parts = text.split(b"|", 2)
+            if len(parts) == 3 and self._on_status_alias is not None and not self._closing:
+                self._on_status_alias(parts[1].decode("utf-8", "replace"))
+        for view in list(self._views):
+            try:
+                view._message(frame, text)
+            except MyQError as error:
+                view._fail(error)  # One view's failure is not the connection's.
+
+    async def _listen(self) -> None:
+        try:
+            while True:
+                frame = await self._read_frame()
+                # Repeated error replies end it, as for the status connection.
+                if frame.action in (1, 310):
+                    self._naks += 1
+                    if self._naks > MAX_NAKS:
+                        raise AccessDenied("Tend camera connection was rejected or ended")
+                else:
+                    self._naks = 0
+                for text in _texts(frame):
+                    self._dispatch(frame, text)
+        except asyncio.CancelledError:
+            raise
+        except (AccessDenied, CameraWakeFailed) as error:
+            self._fail(error)
+        except (OSError, asyncio.IncompleteReadError, MyQError):
+            self._fail(CannotConnect("Tend camera signaling disconnected"))
+
+    async def _keepalive(self) -> None:
+        # Working clients send the first keepalive after one interval, not at once.
+        try:
+            while True:
+                await asyncio.sleep(KEEPALIVE_INTERVAL)
+                await self._send(526)
+        except asyncio.CancelledError:
+            raise
+        except (OSError, MyQError):
+            self._fail(CannotConnect("Tend camera signaling disconnected"))
+
+    def _fail(self, failure: MyQError) -> None:
+        super()._fail(failure)
+        for view in list(self._views):
+            view._fail(failure)
+
+    async def _close(self) -> None:
+        await super()._close()
+        # Views on a connection that is gone end with it.
+        for view in list(self._views):
+            view._fail(self._failure or CannotConnect("Tend camera signaling ended"))
+        self._views.clear()
+
+
+class LegacyTendSession(TendSession):
+    """A TC camera video session: TLS signaling plus UDP ports or a TLS video channel.
+
+    ``on_video`` receives each encoded H.264 record as the camera sent it. Given a
+    ``connection``, the session runs over it; otherwise it signs in with its own.
+    """
+
+    def __init__(
+        self, openers: Iterable[str] = (), connection: TendConnection | None = None
+    ) -> None:
+        super().__init__()
+        self._video_mode = 9
+        self._openers = frozenset(openers)
+        self._connection = connection
+        self._owns_connection = connection is None
+        self._media: TendRtp | TendChannel | None = None
+        self._offer: asyncio.Future[tuple[str, int] | None] | None = None
+        self._audio_offer: asyncio.Future[tuple[str, int] | None] | None = None
+        self._audio_mode = 9
+        self._legacy_cleanup: asyncio.Task | None = None
+        self._row: dict[str, str] = {}
+        self._camera_ip = ""
+        self._key = b""
+        self._tried: list[int] = []
+        # How each video mode tried turned out, in order: no addresses.
+        self._results: list[str] = []
+        self.on_video: Callable[[bytes], None] | None = None
+        self.on_audio: AudioCallback | None = None
+        # Open the camera's audio connection along with its video, as a live view does.
+        self.listen = False
+        self.audio_error: str | None = None
+        self._audio_link: AudioLink | None = None
+        self._audio_task: asyncio.Task | None = None
+        # One audio request at a time: the camera's answer names no request.
+        self._audio_lock = asyncio.Lock()
+        self._audio_heard: set[int] = set()
+        # Modes MyQ lists as failing for this camera (enable_connection_mode_override).
+        self.skip_modes: frozenset[int] = frozenset()
+
+    @property
+    def media(self) -> TendRtp | TendChannel | None:
+        return self._media
+
+    @property
+    def connected(self) -> bool:
+        return (
+            self._connection is not None
+            and self._connection.connected
+            and self._closed is not None
+            and not self._closed.done()
+            and not self._closing
+        )
+
+    @property
+    def _video_channel(self) -> tuple[str, int] | None:
+        return self._connection.video_channel if self._connection is not None else None
+
+    @property
+    def speaker_codecs(self) -> list[str]:
+        """The talkback codecs the camera's row lists (SPKCDLIST, "opus:g711")."""
+        listed = self._row.get("SPKCDLIST", "")
+        return sorted(
+            {name.strip().lower() for name in listed.split(":") if _CODEC.fullmatch(name.strip())}
+        )[:8]
+
+    @property
+    def transport(self) -> dict[str, Any]:
+        """How video and audio were reached, for diagnostics: no addresses."""
+        link = self._audio_link
+        return {
+            # "shared": over the account's signed-in connection; "own": signed in for it.
+            "signaling": "own" if self._owns_connection else "shared",
+            "video_mode": self._video_mode if self._media is not None else None,
+            "modes_tried": list(self._tried),
+            "mode_results": list(self._results),
+            "modes_skipped": sorted(self.skip_modes),
+            "camera_lists_rtp": self._row.get("RTP") == "1",
+            "camera_lists_rtp11": self._row.get("RTP11") == "1",
+            "camera_has_key": bool(self._key),
+            "video_channel_offered": self._video_channel is not None,
+            "speaker_codecs_listed": self.speaker_codecs if self._row else None,
+            "wakeup": self.wakeup,
+            # Whether the camera's sound was asked for: its audio connection.
+            "sound": self.listen,
+            "audio_mode": link.mode if link is not None else None,
+            "audio_frames": link.frames if link is not None else 0,
+            "audio_codecs": sorted(CODEC_NAMES.get(code, str(code)) for code in self._audio_heard),
+            "audio_error": self.audio_error,
+        }
+
+    @property
+    def audio_pending(self) -> bool:
+        """The camera's audio was asked for and has neither arrived nor failed."""
+        return self.listen and self.audio_error is None and not self._audio_heard
+
+    async def _command(self, command: str, *, correlation: str | None = None) -> None:
+        if self._connection is None or not self._connection.connected:
+            raise CannotConnect("The camera connection is not open")
+        await self._connection.command(
+            command, device_alias=self._device_alias, correlation=correlation
+        )
 
     def _video(self, record: bytes) -> None:
         if self.on_video is not None and not self._closing:
@@ -331,6 +498,13 @@ class LegacyTendSession(TendSession):
             offer.set_exception(error)
 
     def _message(self, frame: Frame, text: bytes) -> None:
+        """One message on the connection; another camera's are passed over.
+
+        An acceptance only meets the request this view has outstanding, which is the
+        only one on the connection. A refusal naming the account alone, which every
+        camera of the account shares, is this view's only while it has a request out,
+        or while the connection is its own.
+        """
         if text.startswith(b"accept-video-receive|"):
             self._accepted(self._offer, self._video_mode, frame, text)
         elif text.startswith(b"accept-audio-receive|"):
@@ -338,52 +512,32 @@ class LegacyTendSession(TendSession):
             parts = text.split(b"|", 2)
             rest = parts[2] if len(parts) > 2 else b""
             self._accepted(self._audio_offer, self._audio_mode, frame, b"|" + rest)
-        elif text.startswith(b"kick-out"):
-            raise AccessDenied("Tend camera connection was denied or ended")
         elif text.startswith((b"deny-video-receive|", b"deny-audio-receive|")):
+            audio = text.startswith(b"deny-audio-receive|")
             parts = text.split(b"|", 3)
             target = parts[1].decode("utf-8", "replace")
             reason = parts[2].decode("utf-8", "replace") if len(parts) > 2 else ""
-            if target not in {self._device_alias, self._video_alias}:
+            pending = self._audio_offer if audio else self._offer
+            waiting = pending is not None and not pending.done()
+            if target != self._device_alias and not (
+                target == self._video_alias and (waiting or self._owns_connection)
+            ):
                 return
-            if text.startswith(b"deny-audio-receive|"):
-                error = denial(reason)
-                if self._audio_offer is not None and not self._audio_offer.done():
-                    self._audio_offer.set_exception(
+            error = denial(reason)
+            if audio:
+                if waiting:
+                    assert pending is not None
+                    pending.set_exception(
                         error
                         if isinstance(error, CameraWakeFailed)
                         else AccessDenied("The camera declined its audio connection")
                     )
                 return
-            raise denial(reason)
+            self._fail(error)
         elif text.startswith(_STATUS):
             parts = text.split(b"|", 2)
             if len(parts) == 3:
                 self._status_changed(parts[1].decode("utf-8", "replace"))
-
-    async def _listen(self) -> None:
-        try:
-            while True:
-                frame = await self._read_frame()
-                for text in _texts(frame):
-                    self._message(frame, text)
-        except asyncio.CancelledError:
-            raise
-        except (AccessDenied, CameraWakeFailed) as error:
-            self._fail(error)
-        except (OSError, asyncio.IncompleteReadError, MyQError):
-            self._fail(CannotConnect("Tend camera signaling disconnected"))
-
-    async def _keepalive(self) -> None:
-        # Working clients send the first keepalive after one interval, not at once.
-        try:
-            while True:
-                await asyncio.sleep(KEEPALIVE_INTERVAL)
-                await self._send(526)
-        except asyncio.CancelledError:
-            raise
-        except (OSError, MyQError):
-            self._fail(CannotConnect("Tend camera signaling disconnected"))
 
     def _check_open(self) -> None:
         assert self._closed is not None
@@ -397,23 +551,26 @@ class LegacyTendSession(TendSession):
         login's video channel instead, and its acceptance carries nothing needed.
         """
         self._check_open()
-        offer = self._offer = asyncio.get_running_loop().create_future()
-        try:
-            self._requested = True
-            self._video_mode = mode
-            self._tried.append(mode)
-            self._correlation = "LOG-" + uuid.uuid4().hex
-            await self._command(
-                self._require_video(self._video_alias), correlation=self._correlation
-            )
-            # A camera that may be asleep gets longer to answer.
-            limit = WAKEUP_ANSWER_TIMEOUT if self.camera_asleep else OFFER_TIMEOUT
-            async with asyncio.timeout(limit):
-                return await offer
-        finally:
-            self._offer = None
-            if offer.done() and not offer.cancelled():
-                offer.exception()  # Retrieved here when the wait itself was interrupted.
+        assert self._connection is not None
+        async with self._connection.request_lock:
+            self._check_open()
+            offer = self._offer = asyncio.get_running_loop().create_future()
+            try:
+                self._requested = True
+                self._video_mode = mode
+                self._tried.append(mode)
+                self._correlation = "LOG-" + uuid.uuid4().hex
+                await self._command(
+                    self._require_video(self._video_alias), correlation=self._correlation
+                )
+                # A camera that may be asleep gets longer to answer.
+                limit = WAKEUP_ANSWER_TIMEOUT if self.camera_asleep else OFFER_TIMEOUT
+                async with asyncio.timeout(limit):
+                    return await offer
+            finally:
+                self._offer = None
+                if offer.done() and not offer.cancelled():
+                    offer.exception()  # Retrieved here when the wait was interrupted.
 
     async def _stop_media(self) -> None:
         """Give up one attempt, telling the camera to stop first."""
@@ -440,11 +597,9 @@ class LegacyTendSession(TendSession):
                     correlation=self._correlation,
                 )
             channel = self._media = TendChannel(self._video, self._fail)
+            sender, recipient = self.channel_identity
             await channel.start(
-                self._video_channel,
-                self._sender,
-                self._login_recipient,
-                {self._device_alias, self._video_alias},
+                self._video_channel, sender, recipient, {self._device_alias, self._video_alias}
             )
             return
         assert relay is not None
@@ -452,25 +607,27 @@ class LegacyTendSession(TendSession):
         await rtp.start(relay, self._video_alias, self._camera_ip, self._key)
 
     async def connect(self, device_alias: str, access_token: str) -> None:
-        """Log in and select the camera, keeping signaling open without any video."""
+        """Select the camera on the connection, signing in first without a shared one."""
         if self._closed is not None:
             raise ProtocolError("A Tend viewer session cannot be reused")
         if not isinstance(access_token, str) or not 1 <= len(access_token) <= 16384:
             raise ProtocolError("Missing or invalid MyQ camera access token")
         self._device_alias = _alias(device_alias)
         self._closed = asyncio.get_running_loop().create_future()
-        await self._login(access_token)
-        identity, self._row = _camera_row(self._inventory, self._device_alias, self._openers)
+        if self._connection is None:
+            self._connection = TendConnection()
+            await self._connection.open(access_token)
+        elif not self._connection.connected:
+            # It closed after it was handed over: worth trying again at once.
+            raise SignalingFailed("The camera connection closed before video started")
+        connection = self._connection
+        identity, self._row = _camera_row(connection.inventory, self._device_alias, self._openers)
         self._device_alias, self._video_alias, self._camera_ip, self._key = _registration(
             identity, self._row
         )
-        self._inventory = ""
-        self._user_alias = self._user_alias or self._video_alias
-        # Signaling is read and kept alive from here on, through the media setup.
-        self._tasks = [
-            asyncio.create_task(self._listen()),
-            asyncio.create_task(self._keepalive()),
-        ]
+        self._user_alias = connection.user_alias or self._video_alias
+        # The connection reads and keeps itself alive, and hands this view its messages.
+        connection.attach(self)
 
     async def _start_video(self) -> None:
         modes = _modes(self._row, self._key, self._video_channel is not None, self.skip_modes)
@@ -489,6 +646,7 @@ class LegacyTendSession(TendSession):
                     CannotConnect("The camera did not answer the video request"),
                     False,
                 )
+                self._results.append(str(failure))
                 continue
             try:
                 await self._open_media(mode, relay)
@@ -501,8 +659,10 @@ class LegacyTendSession(TendSession):
                     if isinstance(error, CannotConnect)
                     else CannotConnect("Tend video channel timed out")
                 )
+                self._results.append(str(failure))
                 missed = True
                 continue
+            self._results.append("connected")
             break
         else:
             raise failure or CannotConnect("Tend legacy video had no video mode to try")
@@ -576,7 +736,7 @@ class LegacyTendSession(TendSession):
 
     @property
     def audio_channel(self) -> tuple[str, int] | None:
-        return self._audio_channel
+        return self._connection.audio_channel if self._connection is not None else None
 
     @property
     def media_sources(self) -> set[str]:
@@ -594,21 +754,25 @@ class LegacyTendSession(TendSession):
     @property
     def channel_identity(self) -> tuple[bytes, int]:
         """The login's sender and recipient, which join a TLS media channel."""
-        return self._sender, self._login_recipient
+        assert self._connection is not None
+        return self._connection.sender, self._connection.login_recipient
 
     async def request_audio(self, session_id: str, mode: int) -> tuple[str, int] | None:
         """require-audio-send; an RTP mode's acceptance names the relay."""
         self._check_open()
-        offer = self._audio_offer = asyncio.get_running_loop().create_future()
-        try:
-            self._audio_mode = mode
-            await self._command(f"require-audio-send|{self._video_alias}|{session_id}|{mode}|")
-            async with asyncio.timeout(OFFER_TIMEOUT):
-                return await offer
-        finally:
-            self._audio_offer = None
-            if offer.done() and not offer.cancelled():
-                offer.exception()
+        assert self._connection is not None
+        async with self._connection.request_lock:
+            self._check_open()
+            offer = self._audio_offer = asyncio.get_running_loop().create_future()
+            try:
+                self._audio_mode = mode
+                await self._command(f"require-audio-send|{self._video_alias}|{session_id}|{mode}|")
+                async with asyncio.timeout(OFFER_TIMEOUT):
+                    return await offer
+            finally:
+                self._audio_offer = None
+                if offer.done() and not offer.cancelled():
+                    offer.exception()
 
     async def audio_command(self, verb: str, session_id: str, mode: int) -> None:
         """start-audio-receive or stop-audio-receive for one talkback session."""
@@ -637,8 +801,31 @@ class LegacyTendSession(TendSession):
                 if self._media is not None:
                     await self._media.close()
         finally:
-            self._inventory = ""
-            await super().close()
+            await self._leave()
+
+    async def _leave(self) -> None:
+        """Tell the camera to stop, then leave the connection, or close one of its own."""
+        self._closing = True
+        self.on_status = None
+        connection = self._connection
+        try:
+            if connection is not None and connection.connected and self._requested:
+                async with asyncio.timeout(2):
+                    await connection.command(
+                        f"stop-video-receive|{self._video_alias or self._user_alias}|"
+                        f"{self._video_mode}|",
+                        device_alias=self._device_alias,
+                        correlation=self._correlation,
+                    )
+        except (OSError, TimeoutError, MyQError):
+            pass
+        finally:
+            if connection is not None:
+                connection.detach(self)
+                if self._owns_connection:
+                    await connection.close()
+            if self._closed is not None and not self._closed.done():
+                self._closed.set_result(None)
 
 
 class AudioLink:

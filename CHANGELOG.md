@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics say how each video mode tried turned out
+  (`transport.mode_results`). For a UDP connection that timed out, they say how
+  far it got: whether the relay answered, and whether the camera did.
+
+### Changed
+
+- For an account with TC cameras, live video and talkback run over the
+  connection the integration keeps signed in for camera status, as the MyQ app
+  does, instead of signing in for each view. Opening a view no longer waits on
+  a sign-in, and the status connection stays open during live video. If that
+  connection is down, the view asks for it to reconnect at once, and signs in
+  for itself if it cannot. The camera's diagnostics show which it used
+  (`transport.signaling`). Camera commands keep their own sign-in.
+
 ## [0.29] - 2026-11-29
 
 ### Added

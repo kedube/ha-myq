@@ -48,11 +48,12 @@ async def legacy(monkeypatch):
     monkeypatch.setattr(tend_legacy, "RETRY_DELAY", 0)
     connections = []
 
-    async def connect(host, port):
+    async def connect(connection, host, port):
         connections.append((host, port))
-        session._reader, session._writer = reader, writer
+        connection._reader, connection._writer = reader, writer
 
-    monkeypatch.setattr(session, "_connect", connect)
+    # The session signs in on a connection of its own.
+    monkeypatch.setattr(tend_legacy.TendConnection, "_connect", connect)
 
     def feed(*frames):
         for frame in frames:
@@ -167,10 +168,13 @@ async def test_video_request_start_and_stop_use_one_correlation(legacy):
     media.start.assert_awaited_once_with(
         ("relay.seedonk.com", 5432), "owner", "192.168.1.20", b"1234567890abcdef"
     )
-    assert legacy.session._inventory == ""
     media.on_record(b"record")
     assert records == [b"record"]
+    connection = legacy.session._connection
+    assert connection.views == 1 and legacy.session.transport["signaling"] == "own"
     await asyncio.gather(legacy.session.close(), legacy.session.close())
+    # A connection of its own closes with the session.
+    assert not connection.connected and connection.views == 0
     media.on_record(b"late")
     assert records == [b"record"]
     frames = await commands(legacy)
@@ -569,8 +573,10 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
             b"modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|",
         ]
         assert legacy.session.transport == {
+            "signaling": "own",
             "video_mode": 0,
             "modes_tried": [9, 9, 10, 0],
+            "mode_results": ["UDP blocked", "UDP blocked", "UDP blocked", "connected"],
             "modes_skipped": [],
             "camera_lists_rtp": True,
             "camera_lists_rtp11": False,
@@ -817,3 +823,148 @@ async def test_a_broken_connection_says_where_the_start_failed(monkeypatch):
     with pytest.raises(SignalingFailed) as failed:
         await later.start("owner:camera", "token")
     assert str(failed.value) == "Tend legacy video failed while starting video (TimeoutError)"
+
+
+GARAGE = "owner:garage,AES=abcdef1234567890+LIP=192.168.1.21+GSN=OPENER-2"
+
+
+async def sent_count(harness, text, count):
+    """Wait until ``count`` commands with ``text`` have been written."""
+    async with asyncio.timeout(1):
+        while sum(frame.data == text for frame in await commands(harness)) < count:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+
+
+async def shared(harness, statuses=None):
+    """A connection signed in once, listing two cameras, for views to attach to."""
+    connection = tend_legacy.TendConnection(
+        on_status=statuses.append if statuses is not None else None
+    )
+    harness.login(inventory=INVENTORY + "\n" + GARAGE)
+    await connection.open("token")
+    return connection
+
+
+async def test_views_share_one_signed_in_connection_and_take_turns_asking(legacy):
+    statuses = []
+    connection = await shared(legacy, statuses)
+    first = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    second = tend_legacy.LegacyTendSession({"OPENER-2"}, connection)
+    first_start = asyncio.create_task(first.start("owner:camera", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    second_start = asyncio.create_task(second.start("owner:garage", "token"))
+    await asyncio.sleep(0.02)
+    # One request at a time: the camera's answer may name only the account.
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    assert sum(f.data == b"require-video-send|owner|9|" for f in await commands(legacy)) == 1
+    legacy.feed(accept())
+    await first_start
+    await sent_count(legacy, b"require-video-send|owner|9|", 2)
+    legacy.feed(accept())
+    await second_start
+    assert len(legacy.connections) == 1  # Signed in once, for both.
+    assert [media.start.await_args.args[2:] for media in legacy.receivers] == [
+        ("192.168.1.20", b"1234567890abcdef"),
+        ("192.168.1.21", b"abcdef1234567890"),
+    ]
+    destinations = {
+        parse_properties(frame.options)["CX_DSTID"]
+        for frame in await commands(legacy)
+        if frame.data.startswith(b"require-video-send")
+    }
+    assert destinations == {"owner:camera", "owner:garage"}
+    assert first.transport["signaling"] == second.transport["signaling"] == "shared"
+    await first.close()
+    # The first view's camera is told to stop; the connection stays for the second.
+    stops = [f for f in await commands(legacy) if f.data.startswith(b"stop-video-receive")]
+    assert [parse_properties(f.options)["CX_DSTID"] for f in stops] == ["owner:camera"]
+    assert connection.connected and connection.views == 1 and second.connected
+    assert not [frame for frame in await legacy.sent() if frame.action == 408]
+    legacy.feed(Frame(411, data=b"status|owner:garage|1|"))
+    async with asyncio.timeout(1):
+        while not statuses:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+    assert statuses == ["owner:garage"]
+    await second.close()
+    await connection.close()
+    assert [frame.action for frame in await legacy.sent()].count(408) == 1  # Logged out once.
+
+
+async def test_a_refusal_naming_only_the_account_ends_just_the_view_that_asked(legacy):
+    connection = await shared(legacy)
+    first = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    second = tend_legacy.LegacyTendSession({"OPENER-2"}, connection)
+    first_start = asyncio.create_task(first.start("owner:camera", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    legacy.feed(accept())
+    await first_start
+    second_start = asyncio.create_task(second.start("owner:garage", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 2)
+    legacy.feed(Frame(411, data=b"deny-video-receive|owner|busy|"))
+    with pytest.raises(AccessDenied):
+        await second_start
+    assert first.connected and connection.connected
+    # A refusal naming a camera ends that camera's view alone.
+    legacy.feed(Frame(411, data=b"deny-video-receive|owner:camera|busy|"))
+    with pytest.raises(AccessDenied):
+        async with asyncio.timeout(1):
+            await first.wait_closed()
+    assert connection.connected
+    await first.close()
+    await connection.close()
+
+
+async def test_a_kick_out_ends_the_connection_and_every_view_on_it(legacy):
+    connection = await shared(legacy)
+    view = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    starting = asyncio.create_task(view.start("owner:camera", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    legacy.feed(accept())
+    await starting
+    legacy.feed(Frame(411, data=b"kick-out|"))
+    with pytest.raises(AccessDenied):
+        async with asyncio.timeout(1):
+            await connection.wait_closed()
+    assert not view.connected
+    with pytest.raises(AccessDenied):
+        await view.wait_closed()
+    await view.close()
+    await connection.close()
+
+
+async def test_a_view_needs_its_shared_connection_signed_in(legacy):
+    connection = tend_legacy.TendConnection()
+    view = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    with pytest.raises(CannotConnect):
+        await view.start("owner:camera", "token")
+
+
+async def test_repeated_error_replies_end_the_shared_connection(legacy):
+    connection = await shared(legacy)
+    for _ in range(tend.MAX_NAKS + 1):
+        legacy.feed(Frame(310))
+    with pytest.raises(AccessDenied):
+        async with asyncio.timeout(1):
+            await connection.wait_closed()
+    await connection.close()
+
+
+async def test_a_view_that_fails_on_a_message_leaves_the_others_running(legacy):
+    connection = await shared(legacy)
+    broken = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    steady = tend_legacy.LegacyTendSession({"OPENER-2"}, connection)
+    await broken.connect("owner:camera", "token")
+    await steady.connect("owner:garage", "token")
+
+    def fail(frame, text):
+        raise ProtocolError("a damaged message")
+
+    broken._message = fail
+    legacy.feed(Frame(411, data=b"status|owner:garage|1|"))
+    with pytest.raises(ProtocolError):
+        async with asyncio.timeout(1):
+            await broken.wait_closed()
+    assert steady.connected and connection.connected
+    await broken.close()
+    await steady.close()
+    await connection.close()

@@ -42,7 +42,7 @@ def wav(seconds=0.1):
 class FakeSession:
     instances: list["FakeSession"] = []
 
-    def __init__(self, openers=()):
+    def __init__(self, openers=(), connection=None):
         self.openers = set(openers)
         self.connect = AsyncMock()
         self.close = AsyncMock()
@@ -373,8 +373,8 @@ async def test_camera_without_a_codec_list_talks_in_its_login_rows_codec(
     monkeypatch.setattr(media_player, "encode_audio", encode)
     original = FakeSession.__init__
 
-    def with_codecs(self, openers=()):
-        original(self, openers)
+    def with_codecs(self, openers=(), connection=None):
+        original(self, openers, connection)
         self.speaker_codecs = listed
 
     monkeypatch.setattr(FakeSession, "__init__", with_codecs)

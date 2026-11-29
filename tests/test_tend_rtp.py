@@ -313,6 +313,21 @@ def test_a_damaged_packet_does_not_restart_the_loss_count_as_a_new_source():
     assert receiver._remote_ssrc == 77 and receiver.lost == 0
 
 
+def test_the_rendezvous_says_how_far_it_got():
+    receiver, _, _ = prepared_receiver()
+    media, control = receiver._ports
+    assert receiver.reached == "the relay did not answer"
+    receiver._receive(media, candidates(CAMERA), RELAY)
+    assert receiver.reached == "the relay named the camera, which did not answer"
+    receiver._receive(media, setup(3, b"\x01\x00"), CAMERA)
+    assert receiver.reached == "the camera answered but did not confirm"
+    receiver._receive(media, setup(5, b"\x01"), CAMERA)
+    assert receiver.reached == "one port confirmed"
+    receiver._receive(control, candidates(CAMERA), RELAY)
+    receiver._receive(control, setup(5, b"\x01"), CAMERA)
+    assert receiver.reached == "connected"
+
+
 def test_relay_reply_selects_the_cameras_own_address_then_private_then_last():
     receiver, _, _ = prepared_receiver()
     media = receiver._ports[0]
@@ -616,7 +631,8 @@ async def test_no_camera_answer_times_out_and_releases_sockets(socket_enabled, m
     )
     receiver = TendRtp(lambda record: None)
     try:
-        with pytest.raises(CannotConnect, match="UDP connection failed or timed out"):
+        # The reason says how far it got: here, not even the relay answered.
+        with pytest.raises(CannotConnect, match="timed out: the relay did not answer"):
             await receiver.start(
                 ("127.0.0.1", silent.get_extra_info("sockname")[1]), "owner", "", b""
             )

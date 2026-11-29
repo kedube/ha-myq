@@ -46,6 +46,7 @@ from .api.models import Device
 from .api.recordings import Recordings
 from .api.status import CameraStatusMonitor
 from .api.tend import _alias
+from .api.tend_legacy import TendConnection
 from .api.video import Video
 from .const import (
     CONF_ENABLE_CAMERAS,
@@ -690,6 +691,10 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             if (access := snapshot.account_access.get(snapshot.devices[key].account_id)) is not None
             and access.allows("devices", "View")
         }
+        # With TC cameras, the connection signs in as their video needs and carries it.
+        self.status_monitor.set_legacy_video(
+            any(snapshot.devices[key].serial.startswith("TC") for key in self._known_aliases)
+        )
         self.status_monitor.update_aliases(
             aliases if self.cameras_enabled and len(aliases) <= 4096 else set()
         )
@@ -778,8 +783,19 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         await super().async_shutdown()
         await self.client.close()
 
+    async def async_live_connection(self) -> TendConnection | None:
+        """The signed-in connection TC live video and talkback run over, as the app's
+        single connection carries them; None when it cannot open, to sign in instead."""
+        try:
+            return await self.status_monitor.live_connection()
+        except MyQError as err:
+            _LOGGER.debug("Camera video signs in on its own: %s", err)
+            return None
+
     async def async_acquire_live(self, owner: object) -> None:
         self._live_owners.add(owner)
+        if self.status_monitor.legacy_video:
+            return  # Live video runs over the status connection: it stays open.
         try:
             await self.status_monitor.pause()
         except BaseException:

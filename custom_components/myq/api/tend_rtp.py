@@ -218,6 +218,9 @@ class TendRtp:
         self._source_ip = ""
         # The relay, and the camera addresses the relay announced.
         self._allowed: set[str] = set()
+        # The rendezvous so far: the relay named the camera; the camera answered a check.
+        self._relay_answered = False
+        self._peer_answered = False
         self._identity = b""
         self._key = b""
         self._started = False
@@ -328,12 +331,28 @@ class TendRtp:
         except asyncio.CancelledError:
             await self.close()
             raise
-        except (OSError, TimeoutError):
+        except TimeoutError:
+            await self.close()
+            raise CannotConnect(f"Tend video UDP connection timed out: {self.reached}") from None
+        except OSError:
             await self.close()
             raise CannotConnect("Tend video UDP connection failed or timed out") from None
         except Exception:
             await self.close()
             raise
+
+    @property
+    def reached(self) -> str:
+        """How far the rendezvous got, for diagnostics: who answered."""
+        if self._ready.is_set():
+            return "connected"
+        if any(port.ready for port in self._ports):
+            return "one port confirmed"
+        if self._peer_answered:
+            return "the camera answered but did not confirm"
+        if self._relay_answered:
+            return "the relay named the camera, which did not answer"
+        return "the relay did not answer"
 
     async def _bind(self) -> None:
         """Bind consecutive ports; wildcard binding lets the kernel pick each source address."""
@@ -462,6 +481,7 @@ class TendRtp:
             if remote[0] != self._relay[0] or port.ready:
                 return
             peers = _candidates(data)
+            self._relay_answered = self._relay_answered or bool(peers)
             self._allowed.update(address for address, _ in peers)
             private = [
                 peer
@@ -482,10 +502,12 @@ class TendRtp:
                 )
         elif kind == 3:
             # The camera may answer from another announced address than the one probed.
+            self._peer_answered = True
             port.peer = remote
             for sequence in range(3):
                 port.send(_setup_packet(3, bytes([1, sequence]) + self._identity * 2), remote)
         elif kind == 4:
+            self._peer_answered = True
             port.peer = remote
             port.send(_setup_packet(5, data[20:21] or b"\x01"), remote)
         elif kind == 5:

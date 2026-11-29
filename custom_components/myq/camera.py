@@ -584,7 +584,8 @@ class MyQTendCamera(MyQCameraBase):
         try:
             if device is None or not self.available or not self.is_on or not self._can_stream:
                 raise CommandRejected("This camera is unavailable for live video")
-            session = LegacyTendSession(self._opener_serials(device))
+            connection = await self.coordinator.async_live_connection()
+            session = LegacyTendSession(self._opener_serials(device), connection)
             session.on_video, session.on_status = on_video, self._status_changed
             session.on_audio, session.listen = on_audio, self.coordinator.live_sound
             await self.coordinator.async_acquire_live(session)

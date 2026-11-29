@@ -225,7 +225,8 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
         if isinstance(shared, LegacyTendSession) and shared.connected:
             yield shared
             return
-        session = LegacyTendSession(self._opener_serials(device))
+        connection = await self.coordinator.async_live_connection()
+        session = LegacyTendSession(self._opener_serials(device), connection)
         await self.coordinator.async_acquire_live(session)
         try:
             details = await self.coordinator.video.wake_best_effort(device, self.camera_details)

@@ -188,12 +188,21 @@ the load on the Home Assistant host is small.
   Where UDP is blocked it falls back, as the MyQ app does, to MyQ's encrypted
   TLS video channel. Each fallback adds some seconds before the picture
   appears.
+- Live video runs over the connection the integration keeps signed in for the
+  account's camera status, as the MyQ app does, so opening a view needs no
+  sign-in. In the camera's diagnostics, `transport.signaling` is `shared`, or
+  `own` when the view had to sign in for itself because that connection could
+  not open.
 - While video is playing, the camera's diagnostics show which way it comes,
   under `live_video_source`. `media_path` is `local` (straight from the camera
   on your network), `remote` (from the camera's public address), `relay`
   (through MyQ's relay) or `tcp_relay` (the TLS video channel).
   `transport.modes_tried` lists the video modes tried, in order: 9 or 8 straight
   to the camera, 10 or 11 through the relay, 0 the TLS channel.
+  `transport.mode_results` says how each turned out: `connected`, or why not,
+  such as the camera not answering the video request, or how far a UDP
+  connection got (the relay did not answer; the relay named the camera, which
+  did not answer; the camera answered but did not confirm).
   `camera_packets`, `lost_packets` and `unreadable_packets` count the video
   packets received whole, missing, and received whole but not readable. Of the
   unreadable ones, `incomplete_packets` were shorter than they say and
@@ -392,8 +401,8 @@ data:
   and sends at most the first two minutes. MP3, WAV, Ogg, FLAC, AAC and M4A
   files work.
 - It talks over an open live view's audio connection, as the MyQ app does, so
-  viewers hear the message from the camera. Without a live view it signs in to
-  the camera for the duration of the message.
+  viewers hear the message from the camera. Without a live view it opens the
+  camera's audio connection for the duration of the message.
 - It encodes for the camera the way the MyQ app does: in the codec the camera
   lists for its speaker, or, when it lists none, in the codec of the camera's
   own sound.

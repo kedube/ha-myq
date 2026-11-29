@@ -41,8 +41,9 @@ class FakeTendSession:
     instances: list["FakeTendSession"] = []
     start_error: Exception | None = None
 
-    def __init__(self, openers=()):
+    def __init__(self, openers=(), connection=None):
         self.openers = set(openers)
+        self.connection = connection
         self.on_video = self.on_status = self.on_audio = None
         self.listen = False
         self.media = None
@@ -245,6 +246,43 @@ async def test_reader_opens_the_camera_and_receives_its_video(hass, tend_camera,
             assert row["live_video_source"]["keyframes"] == 1
             assert url.rsplit("/", 1)[1] not in str(data)
     assert len(tend_camera.sessions) == 1
+
+
+async def test_live_video_runs_over_the_accounts_status_connection(
+    hass, tend_camera, socket_enabled
+):
+    """As the app does: no sign-in of its own, and the status connection stays open."""
+    camera = tend_camera.camera
+    monitor = camera.coordinator.status_monitor
+    assert monitor.legacy_video  # The account has a TC camera.
+    shared = object()
+    url = await camera.stream_source()
+    wake = AsyncMock(return_value=tend_camera.details)
+    with (
+        patch.object(camera.coordinator.video, "wake_best_effort", wake),
+        patch.object(monitor, "live_connection", AsyncMock(return_value=shared)),
+    ):
+        async with aiohttp.ClientSession() as http, http.get(url) as response:
+            assert response.status == 200
+            assert tend_camera.sessions[0].connection is shared
+            monitor.pause.assert_not_awaited()
+
+
+async def test_live_video_signs_in_on_its_own_when_the_shared_connection_cannot_open(
+    hass, tend_camera, socket_enabled
+):
+    camera = tend_camera.camera
+    monitor = camera.coordinator.status_monitor
+    url = await camera.stream_source()
+    wake = AsyncMock(return_value=tend_camera.details)
+    failed = AsyncMock(side_effect=CannotConnect("The camera status connection is not running"))
+    with (
+        patch.object(camera.coordinator.video, "wake_best_effort", wake),
+        patch.object(monitor, "live_connection", failed),
+    ):
+        async with aiohttp.ClientSession() as http, http.get(url) as response:
+            assert response.status == 200
+            assert tend_camera.sessions[0].connection is None
 
 
 async def test_live_video_without_sound_leaves_the_audio_connection_closed(

@@ -162,8 +162,8 @@ The client in `api/`:
 | Accounts and devices | `client.py` (discovery and commands), `models.py`, `garage.py`, `locks.py`, `climate.py`, `account_access.py`, `associations.py` |
 | Management | `management.py`, `alerts.py`, `history.py` |
 | Cameras | `video.py` (REST, snapshots, wake-up), `camera_settings.py`, `camera_commands.py`, `recordings.py` |
-| Tend signaling | `tend.py` (Cxnet framing and the mode-12 session), `status.py` (idle status connection), `live_controls.py` |
-| TC live video | `tend_legacy.py` (video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback and stored sounds) |
+| Tend signaling | `tend.py` (Cxnet framing and the mode-12 session), `status.py` (the account's status connection, which TC live video also runs over), `live_controls.py` |
+| TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback and stored sounds) |
 | WebRTC live video | `kvs.py` (KVS signaling), `live.py` (aiortc relay to browsers) |
 
 Live video takes one of two paths in `camera.py`:
@@ -183,6 +183,14 @@ Live video takes one of two paths in `camera.py`:
   subscribed, once in a row; they have been sent nothing yet, as a reader's
   stream begins at a keyframe. A live view's session also holds the camera's audio
   connection, which the speaker's talkback shares.
+- For an account with TC cameras, `CameraStatusMonitor` keeps one
+  `TendConnection` signed in, in the client profile mode-9 video needs, as the
+  app's ConnectionManager does. Status pushes arrive on it, and each live view
+  and talk attaches a `LegacyTendSession` to it instead of signing in. Only one
+  video or audio request is outstanding on it at a time, as the camera's answer
+  can name only the account. A view that cannot get the connection within
+  `LIVE_CONNECT_SECONDS` signs in with a connection of its own. Camera commands
+  keep their own short sign-in in the app's profile.
 - **WebRTC cameras** (`MyQCamera`) answer Home Assistant's WebRTC offers
   themselves: `LiveSession` opens the KVS session with an aiortc peer and relays
   it to up to four browser peers.
