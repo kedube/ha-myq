@@ -564,6 +564,7 @@ async def test_diagnostics_name_the_route_without_identifiers(hass, tend_camera)
     data = await async_get_config_entry_diagnostics(hass, tend_camera.entry)
     row = data["devices"][0]
     assert row["live_video_route"] == "legacy" and row["live_view_open"] is False
+    assert row["webrtc_listed"] is False
     assert row["live_video_source"]["sessions_started"] == 0
     assert row["camera_power"]["online"] is True and row["last_wake"] is None
     assert set(row["camera_power"]) == {

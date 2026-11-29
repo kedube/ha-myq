@@ -185,14 +185,21 @@ the load on the Home Assistant host is small.
 - Every viewer, and every Home Assistant feature reading the stream, shares one
   camera session. It closes about 15 seconds after the last one stops.
 - The video comes over UDP, straight from the camera or through MyQ's relay.
-  Where UDP is blocked it falls back, as the MyQ app does, to MyQ's encrypted
-  TLS video channel. Each fallback adds some seconds before the picture
-  appears.
+  Where UDP is blocked, or connects but brings no video within 5 seconds, it
+  falls back, as the MyQ app does, to MyQ's encrypted TLS video channel. Each
+  fallback adds some seconds before the picture appears.
+  `transport.mode_results` shows `No video came within 5 seconds` for a way
+  that connected but stayed silent.
 - Live video runs over the connection the integration keeps signed in for the
   account's camera status, as the MyQ app does, so opening a view needs no
   sign-in. In the camera's diagnostics, `transport.signaling` is `shared`, or
   `own` when the view had to sign in for itself because that connection could
   not open.
+- MyQ's camera service lists each camera with the details its video needs.
+  `transport.camera_listed_by` is `alias` when it listed the camera under the
+  camera's own name, or `opener` when the camera was found through the serial
+  of the opener it is built into. `webrtc_listed` says whether the camera also
+  reports MyQ's WebRTC route; these cameras use the route above either way.
 - While video is playing, the camera's diagnostics show which way it comes,
   under `live_video_source`. `media_path` is `local` (straight from the camera
   on your network), `remote` (from the camera's public address), `relay`

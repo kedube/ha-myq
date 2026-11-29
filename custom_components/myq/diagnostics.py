@@ -44,6 +44,10 @@ async def async_get_config_entry_diagnostics(hass, entry):
         return {
             # "legacy": a TC camera served as a stream source; "kvs": MyQ WebRTC.
             "live_video_route": _live_route(device, details or {}),
+            # Whether the camera reports MyQ's WebRTC route, which the app can use.
+            "webrtc_listed": (
+                details.get("cap", {}).get("cam", {}).get("kvsWebRTC") is True if details else None
+            ),
             # What decides whether live video wakes the camera, and the last wake's result.
             "camera_power": power_summary(details) if details else None,
             # Talkback and stored sounds, and whether the camera has a Speaker entity.

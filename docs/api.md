@@ -864,7 +864,15 @@ accepts and media flows:
 | 0 | Tend's TLS video channel | The login answer names a video channel |
 
 A mode the camera does not accept within 15 seconds (30 if it may be asleep) is
-stopped and the next one tried; a refusal ends the attempt. With the account's
+stopped and the next one tried; a refusal ends the attempt. So is a mode that
+opens but brings no video: once a mode is open and the camera told to start,
+the app waits for its first decoded frame for 1.5 seconds straight from the
+camera, 3 seconds through the relay and 30 seconds over the TLS channel (7
+seconds more for a camera that needs waking). Tend's relay can complete the
+rendezvous while the camera sends nothing through it. This integration waits 5
+seconds for the first video in a UDP mode and 30 seconds on the TLS channel,
+with the same 7 seconds more for a camera that may be asleep. A direct mode that
+connected but brought no video is not tried a second time. With the account's
 `enable_connection_mode_override` flag, MyQ can list modes that are known to
 fail for a camera (`override_modes` in the device document), and those are
 skipped. Where in the document MyQ puts the list was not established, so the
@@ -876,10 +884,10 @@ integration looks for the key anywhere in the first levels of the document.
    above) is answered by a message starting
    `accept-video-receive|<camera>|<mode>|`. For a UDP mode it names a relay as
    `rtp://<host>:<port>`.
-2. After the UDP rendezvous below: `start-video-receive|<account alias>|<mode>|`,
-   then `modify-device|<account alias>|QTY=3+FPS=20+SIZE=0+SAVE=0|`. Mode 0
-   sends `start-video-receive` as soon as the camera accepts, then joins the
-   video channel.
+2. After the UDP rendezvous below: `start-video-receive|<account alias>|<mode>|`.
+   Once video comes, `modify-device|<account alias>|QTY=3+FPS=20+SIZE=0+SAVE=0|`.
+   Mode 0 sends `start-video-receive` as soon as the camera accepts, then joins
+   the video channel.
 3. To stop: `stop-video-receive|<account alias>|<mode>|`, then logout.
 
 **UDP rendezvous.** Video uses two consecutive local UDP ports: the first for

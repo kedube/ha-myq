@@ -23,6 +23,7 @@ from custom_components.myq.api.tend_legacy import (
 )
 
 INVENTORY = "owner:camera,AES=1234567890abcdef+LIP=192.168.1.20+GSN=OPENER-1"
+REAL_FIRST_VIDEO = LegacyTendSession._first_video
 # The front door's answer as the service sends it: both forms, and the block repeated.
 FRONT_DOOR = (
     b"#Sun Nov 22 20:58:11 UTC 2026\n1=192.0.2.21\\:5104\n"
@@ -46,6 +47,13 @@ async def legacy(monkeypatch):
 
     monkeypatch.setattr(tend_legacy, "TendRtp", receiver)
     monkeypatch.setattr(tend_legacy, "RETRY_DELAY", 0)
+
+    async def video_came(self, mode):
+        return None
+
+    # The fakes send no video: each mode that opens counts as bringing it, except in
+    # the tests that wait for it (REAL_FIRST_VIDEO).
+    monkeypatch.setattr(LegacyTendSession, "_first_video", video_came)
     connections = []
 
     async def connect(connection, host, port):
@@ -543,6 +551,105 @@ def channels(monkeypatch):
     return opened
 
 
+def sending(legacy, *, missing=0, silent=frozenset()):
+    """UDP receivers in turn: the first ``missing`` miss their rendezvous, those whose
+    place is in ``silent`` connect and bring nothing, the rest bring video at once."""
+
+    def receiver(on_record, on_end):
+        place = len(legacy.receivers)
+        if place < missing:
+            start = AsyncMock(side_effect=CannotConnect("UDP timed out"))
+        elif place in silent:
+            start = AsyncMock()
+        else:
+            start = AsyncMock(side_effect=lambda *args: on_record(b"udp-video"))
+        media = MagicMock(start=start, close=AsyncMock())
+        legacy.receivers.append(media)
+        return media
+
+    legacy.receiver(receiver)
+
+
+async def test_a_relay_that_brings_no_video_falls_through_to_the_tls_channel(legacy, monkeypatch):
+    """The relay can take the connection while the camera sends nothing over it."""
+    monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
+    monkeypatch.setattr(tend_legacy, "FIRST_VIDEO_SECONDS", 0.05)
+    opened = []
+
+    def channel(on_record, on_end):
+        media = MagicMock(close=AsyncMock(), path="tcp_relay")
+        media.start = AsyncMock(side_effect=lambda *args: on_record(b"channel-video"))
+        opened.append(media)
+        return media
+
+    monkeypatch.setattr(tend_legacy, "TendChannel", channel)
+    sending(legacy, missing=2, silent={2})
+    legacy.login(INVENTORY + "+RTP=1", **CHANNEL_LOGIN)
+    modes = answer(legacy, {mode: accept_mode(mode) for mode in (9, 10, 0)})
+    records = []
+    legacy.session.on_video = records.append
+    await legacy.session.start("owner:camera", "token")
+    try:
+        assert modes == [9, 9, 10, 0]
+        assert legacy.session.transport["mode_results"] == [
+            "UDP timed out",
+            "UDP timed out",
+            "No video came within 0.05 seconds",
+            "connected",
+        ]
+        legacy.receivers[2].close.assert_awaited()
+        data = [frame.data for frame in await commands(legacy)]
+        # The silent relay was started, then stopped in its own mode.
+        assert b"start-video-receive|owner|10|" in data
+        assert b"stop-video-receive|owner|10|" in data
+        assert data[-1] == b"modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|"
+        assert records == [b"channel-video"] and legacy.session.media is opened[0]
+    finally:
+        await legacy.session.close()
+
+
+async def test_a_direct_connection_without_video_goes_to_the_relay_without_a_repeat(
+    legacy, monkeypatch
+):
+    monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
+    monkeypatch.setattr(tend_legacy, "FIRST_VIDEO_SECONDS", 0.01)
+    monkeypatch.setattr(tend_legacy, "WAKE_ALLOWANCE_SECONDS", 0.02)
+    sending(legacy, silent={0})
+    legacy.login(INVENTORY + "+RTP=1")
+    modes = answer(legacy, {mode: accept_mode(mode) for mode in (9, 10)})
+    legacy.session.camera_asleep = True  # The app's wake allowance is added.
+    await legacy.session.start("owner:camera", "token")
+    try:
+        # The rendezvous worked, so mode 9 is not tried again.
+        assert modes == [9, 10]
+        assert legacy.session.transport["mode_results"] == [
+            "No video came within 0.03 seconds",
+            "connected",
+        ]
+    finally:
+        await legacy.session.close()
+
+
+async def test_video_that_ends_while_awaited_fails_the_start(legacy, monkeypatch):
+    monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
+
+    def ending(on_record, on_end):
+        async def start(*args):
+            asyncio.get_running_loop().call_soon(on_end, CannotConnect("The camera left"))
+
+        media = MagicMock(start=AsyncMock(side_effect=start), close=AsyncMock())
+        legacy.receivers.append(media)
+        return media
+
+    legacy.receiver(ending)
+    legacy.login()
+    answer(legacy, {9: accept_mode(9)})
+    with pytest.raises(CannotConnect, match="The camera left"):
+        async with asyncio.timeout(1):
+            await legacy.session.start("owner:camera", "token")
+    assert len(legacy.receivers) == 1  # No other mode was tried.
+
+
 async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legacy, channels):
     def failing(on_record, on_end):
         media = MagicMock(
@@ -579,6 +686,7 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
         assert all(message["at"].endswith("+00:00") for message in heard)
         assert transport == {
             "signaling": "own",
+            "camera_listed_by": "alias",
             "video_mode": 0,
             "modes_tried": [9, 9, 10, 0],
             "mode_results": ["UDP blocked", "UDP blocked", "UDP blocked", "connected"],
@@ -884,6 +992,20 @@ async def shared(harness, statuses=None):
     return connection
 
 
+async def test_diagnostics_say_when_tend_listed_the_camera_under_its_opener(legacy):
+    connection = await shared(legacy)
+    view = tend_legacy.LegacyTendSession({"OPENER-2"}, connection)
+    start = asyncio.create_task(view.start("owner:renamed", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    legacy.feed(accept())
+    await start
+    try:
+        assert view.transport["camera_listed_by"] == "opener"
+    finally:
+        await view.close()
+        await connection.close()
+
+
 async def test_views_share_one_signed_in_connection_and_take_turns_asking(legacy):
     statuses = []
     connection = await shared(legacy, statuses)
@@ -913,6 +1035,7 @@ async def test_views_share_one_signed_in_connection_and_take_turns_asking(legacy
     }
     assert destinations == {"owner:camera", "owner:garage"}
     assert first.transport["signaling"] == second.transport["signaling"] == "shared"
+    assert first.transport["camera_listed_by"] == "alias"
     await first.close()
     # The first view's camera is told to stop; the connection stays for the second.
     stops = [f for f in await commands(legacy) if f.data.startswith(b"stop-video-receive")]

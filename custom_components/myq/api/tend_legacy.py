@@ -56,6 +56,14 @@ from .tend_rtp import TendRtp
 AudioCallback = Callable[[int, bytes, int | None], None]
 
 OFFER_TIMEOUT = 15
+# Once a mode is open and the camera told to start, how long its first video may take
+# before the next mode is tried, as the app's MediaConnectionManager waits for its
+# first decoded frame (1.5 s straight from the camera, 3 s through the relay, 30 s
+# over the TLS channel). UDP gets more here: first video has been seen 1.5 s after
+# the start. A camera that may be asleep gets the app's wake allowance on top.
+FIRST_VIDEO_SECONDS = 5.0
+CHANNEL_FIRST_VIDEO_SECONDS = 30.0
+WAKE_ALLOWANCE_SECONDS = 7.0
 # Frames read while waiting for the login's answer; a broker may push others first.
 LOGIN_FRAMES = 16
 RETRY_DELAY = 4
@@ -394,6 +402,10 @@ class LegacyTendSession(TendSession):
         # The latest messages naming the camera, the latest first: when (UTC) and the
         # command word alone, for diagnostics.
         self._heard: list[dict[str, str]] = []
+        # How Tend's list gave the camera: under its own alias, or its opener's serial.
+        self._listed_by: str | None = None
+        # Set by the first video record of the mode being tried.
+        self._video_seen = asyncio.Event()
         self.on_video: Callable[[bytes], None] | None = None
         self.on_audio: AudioCallback | None = None
         # Open the camera's audio connection along with its video, as a live view does.
@@ -456,6 +468,7 @@ class LegacyTendSession(TendSession):
         return {
             # "shared": over the account's signed-in connection; "own": signed in for it.
             "signaling": "own" if self._owns_connection else "shared",
+            "camera_listed_by": self._listed_by,
             "video_mode": self._video_mode if self._media is not None else None,
             "modes_tried": list(self._tried),
             "mode_results": list(self._results),
@@ -488,6 +501,7 @@ class LegacyTendSession(TendSession):
         )
 
     def _video(self, record: bytes) -> None:
+        self._video_seen.set()
         if self.on_video is not None and not self._closing:
             self.on_video(record)
 
@@ -646,6 +660,7 @@ class LegacyTendSession(TendSession):
             raise SignalingFailed("The camera connection closed before video started")
         connection = self._connection
         identity, self._row = _camera_row(connection.inventory, self._device_alias, self._openers)
+        self._listed_by = "alias" if identity == self._device_alias else "opener"
         self._device_alias, self._video_alias, self._camera_ip, self._key = _registration(
             identity, self._row
         )
@@ -672,6 +687,7 @@ class LegacyTendSession(TendSession):
                 )
                 self._results.append(str(failure))
                 continue
+            self._video_seen.clear()
             try:
                 await self._open_media(mode, relay)
             except (CannotConnect, TimeoutError) as error:
@@ -686,6 +702,20 @@ class LegacyTendSession(TendSession):
                 self._results.append(str(failure))
                 missed = True
                 continue
+            if mode != CHANNEL_MODE:  # Mode 0 was started as the camera accepted.
+                async with asyncio.timeout(HANDSHAKE_TIMEOUT):
+                    await self._command(
+                        f"start-video-receive|{self._video_alias}|{mode}|",
+                        correlation=self._correlation,
+                    )
+            # Open is not enough: a relay can take the connection while the camera
+            # sends nothing over it. As in the app, the next mode is tried instead.
+            seconds = await self._first_video(mode)
+            if seconds is not None:
+                await self._stop_media()
+                failure, missed = CannotConnect(f"No video came within {seconds:g} seconds"), False
+                self._results.append(str(failure))
+                continue
             self._results.append("connected")
             break
         else:
@@ -694,13 +724,27 @@ class LegacyTendSession(TendSession):
             await self.wait_closed()
             raise CannotConnect("Tend signaling ended while opening video")
         async with asyncio.timeout(HANDSHAKE_TIMEOUT):
-            if self._video_mode != CHANNEL_MODE:
-                await self._command(
-                    f"start-video-receive|{self._video_alias}|{self._video_mode}|",
-                    correlation=self._correlation,
-                )
             # Session quality settings; SAVE=0 leaves camera preferences intact.
             await self._command(f"modify-device|{self._video_alias}|QTY=3+FPS=20+SIZE=0+SAVE=0|")
+
+    async def _first_video(self, mode: int) -> float | None:
+        """Wait for the mode's first video; the seconds waited if none came."""
+        seconds = CHANNEL_FIRST_VIDEO_SECONDS if mode == CHANNEL_MODE else FIRST_VIDEO_SECONDS
+        if self.camera_asleep:
+            seconds += WAKE_ALLOWANCE_SECONDS
+        assert self._closed is not None
+        seen = asyncio.ensure_future(self._video_seen.wait())
+        try:
+            await asyncio.wait(
+                {seen, self._closed}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            seen.cancel()
+            await asyncio.gather(seen, return_exceptions=True)
+        if self._video_seen.is_set():
+            return None
+        self._check_open()  # Signaling or the media ended meanwhile: that is the failure.
+        return seconds
 
     async def start(self, device_alias: str, access_token: str) -> dict[str, Any]:
         stage = "signing in"

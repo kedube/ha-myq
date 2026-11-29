@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics say whether MyQ's camera service listed the camera
+  under its own name or through its opener's serial (`transport.camera_listed_by`),
+  and whether the camera also reports MyQ's WebRTC route (`webrtc_listed`).
+
+### Fixed
+
+- A TC camera whose video connection opens but brings no video now moves on to
+  the next way of reaching the camera, as the MyQ app does, ending with MyQ's
+  TLS video channel. Before, a connection through MyQ's relay that the camera
+  never sent anything over counted as working. Each new session then went back
+  to the same silent relay and never reached the TLS channel. A way that stays
+  silent shows in `transport.mode_results` as `No video came within 5 seconds`.
+
 ## [0.34] - 2026-11-29
 
 ### Added
