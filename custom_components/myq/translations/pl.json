@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "Interwał odpytywania (sekundy)",
           "enable_cameras": "Włącz wykrywanie kamer i ich obrazy",
+          "live_sound": "Dźwięk w podglądzie na żywo kamer TC",
           "panel_enabled": "Pokaż panel garażu w pasku bocznym",
           "panel_title": "Tytuł w pasku bocznym",
           "panel_icon": "Ikona w pasku bocznym",
           "panel_require_admin": "Panel mogą otwierać tylko administratorzy"
         },
         "data_description": {
+          "live_sound": "Po wyłączeniu podgląd na żywo nie otwiera połączenia audio kamery. Głośnik kamery nadal działa.",
           "panel_enabled": "Bramy garażowe i kamery z tego konta są dodawane do panelu automatycznie.",
           "panel_title": "Przy kilku kontach MyQ tytuł i ikonę ustala pierwsze konto, które pokazuje panel.",
           "panel_require_admin": "Wygląd bram mogą zmieniać tylko administratorzy."

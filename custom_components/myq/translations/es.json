@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "Intervalo de sondeo (segundos)",
           "enable_cameras": "Habilitar el descubrimiento de cámaras y las imágenes",
+          "live_sound": "Sonido en el vídeo en directo de cámaras TC",
           "panel_enabled": "Mostrar el panel del garaje en la barra lateral",
           "panel_title": "Título en la barra lateral",
           "panel_icon": "Icono en la barra lateral",
           "panel_require_admin": "Solo los administradores pueden abrir el panel"
         },
         "data_description": {
+          "live_sound": "Si está desactivado, el vídeo en directo no abre la conexión de audio de la cámara. El altavoz de la cámara sigue funcionando.",
           "panel_enabled": "Las puertas de garaje y las cámaras de esta cuenta se añaden al panel automáticamente.",
           "panel_title": "Con varias cuentas de MyQ, la primera cuenta que muestra el panel define su título e icono.",
           "panel_require_admin": "Solo los administradores pueden cambiar el aspecto de las puertas."

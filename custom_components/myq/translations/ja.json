@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "ポーリング間隔（秒）",
           "enable_cameras": "カメラの検出と画像を有効にする",
+          "live_sound": "TC カメラのライブ映像の音声",
           "panel_enabled": "サイドバーにガレージパネルを表示",
           "panel_title": "サイドバーのタイトル",
           "panel_icon": "サイドバーのアイコン",
           "panel_require_admin": "管理者のみパネルを開くことを許可"
         },
         "data_description": {
+          "live_sound": "オフにすると、ライブ映像でカメラの音声接続を開きません。カメラのスピーカーは引き続き使えます。",
           "panel_enabled": "このアカウントのガレージドアとカメラが自動的にパネルに追加されます。",
           "panel_title": "複数のMyQアカウントがある場合、パネルを表示する最初のアカウントがタイトルとアイコンを設定します。",
           "panel_require_admin": "ドアの外観を変更できるのは管理者のみです。"

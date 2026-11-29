@@ -22,7 +22,12 @@ from custom_components.myq.api.errors import (
 )
 from custom_components.myq.api.firebase import MAX_REGISTRATION_BYTES, FirebaseRegistration
 from custom_components.myq.api.http import Response
-from custom_components.myq.const import CONF_ENABLE_CAMERAS, CONF_POLL_INTERVAL, DOMAIN
+from custom_components.myq.const import (
+    CONF_ENABLE_CAMERAS,
+    CONF_LIVE_SOUND,
+    CONF_POLL_INTERVAL,
+    DOMAIN,
+)
 
 from .conftest import json_response
 from .ha import MockConfigEntry
@@ -773,12 +778,14 @@ async def test_options_save_and_bounds(hass, tokens):
             result["flow_id"], {CONF_POLL_INTERVAL: 10, CONF_ENABLE_CAMERAS: True}
         )
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_POLL_INTERVAL: 120, CONF_ENABLE_CAMERAS: False}
+        result["flow_id"],
+        {CONF_POLL_INTERVAL: 120, CONF_ENABLE_CAMERAS: False, CONF_LIVE_SOUND: False},
     )
     assert result["type"] == "create_entry"
     assert entry.options == {
         CONF_POLL_INTERVAL: 120,
         CONF_ENABLE_CAMERAS: False,
+        CONF_LIVE_SOUND: False,
         "panel_enabled": False,
         "panel_title": "MyQ",
         "panel_icon": "mdi:garage-variant",

@@ -104,8 +104,9 @@ complete, email and password sign-in continues in a browser too. The
 [sign-in guide](docs/sign-in.md) covers the details.
 
 **Options** (**Configure** on the integration): the poll interval (60–900
-seconds, default 60), whether cameras are discovered (on by default), and the
-sidebar panel's visibility, title, icon and administrator-only access.
+seconds, default 60), whether cameras are discovered (on by default), whether
+TC cameras' live video carries their sound (on by default), and the sidebar
+panel's visibility, title, icon and administrator-only access.
 
 ### Garage panel and door card
 

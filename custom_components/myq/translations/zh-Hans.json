@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "轮询间隔（秒）",
           "enable_cameras": "启用摄像头发现和图像",
+          "live_sound": "TC 摄像头实时视频中的声音",
           "panel_enabled": "在侧边栏中显示车库面板",
           "panel_title": "侧边栏标题",
           "panel_icon": "侧边栏图标",
           "panel_require_admin": "仅管理员可以打开面板"
         },
         "data_description": {
+          "live_sound": "关闭后，实时视频不会打开摄像头的音频连接。摄像头的扬声器仍可使用。",
           "panel_enabled": "此账户中的车库门和摄像头会自动添加到面板。",
           "panel_title": "如果有多个 MyQ 账户，由第一个显示面板的账户决定标题和图标。",
           "panel_require_admin": "只有管理员可以更改车库门的外观。"

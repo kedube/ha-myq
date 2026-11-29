@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "Intervallo di polling (secondi)",
           "enable_cameras": "Abilita il rilevamento delle telecamere e le immagini",
+          "live_sound": "Audio nel video in diretta delle telecamere TC",
           "panel_enabled": "Mostra il pannello garage nella barra laterale",
           "panel_title": "Titolo nella barra laterale",
           "panel_icon": "Icona nella barra laterale",
           "panel_require_admin": "Solo gli amministratori possono aprire il pannello"
         },
         "data_description": {
+          "live_sound": "Se disattivato, il video in diretta non apre la connessione audio della telecamera. L'altoparlante della telecamera continua a funzionare.",
           "panel_enabled": "Le porte del garage e le telecamere di questo account vengono aggiunte automaticamente al pannello.",
           "panel_title": "Con più account MyQ, il primo account che mostra il pannello ne stabilisce titolo e icona.",
           "panel_require_admin": "Solo gli amministratori possono modificare l'aspetto delle porte."

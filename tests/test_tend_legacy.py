@@ -573,6 +573,7 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
             "video_channel_offered": True,
             "speaker_codecs_listed": [],
             "wakeup": None,
+            "sound": False,
             "audio_mode": None,
             "audio_frames": 0,
             "audio_codecs": [],

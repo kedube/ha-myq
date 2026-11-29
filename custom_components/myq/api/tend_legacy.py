@@ -233,6 +233,8 @@ class LegacyTendSession(TendSession):
             "video_channel_offered": self._video_channel is not None,
             "speaker_codecs_listed": self.speaker_codecs if self._row else None,
             "wakeup": self.wakeup,
+            # Whether the camera's sound was asked for: its audio connection.
+            "sound": self.listen,
             "audio_mode": link.mode if link is not None else None,
             "audio_frames": link.frames if link is not None else 0,
             "audio_codecs": sorted(CODEC_NAMES.get(code, str(code)) for code in self._audio_heard),

@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "Polling-interval (seconden)",
           "enable_cameras": "Detectie en beelden van camera's inschakelen",
+          "live_sound": "Geluid in livebeeld van TC-camera's",
           "panel_enabled": "Garagepaneel in de zijbalk tonen",
           "panel_title": "Titel in de zijbalk",
           "panel_icon": "Pictogram in de zijbalk",
           "panel_require_admin": "Alleen beheerders kunnen het paneel openen"
         },
         "data_description": {
+          "live_sound": "Als dit uit staat, opent het livebeeld de audioverbinding van de camera niet. De luidspreker van de camera blijft werken.",
           "panel_enabled": "Garagedeuren en camera's van dit account worden automatisch aan het paneel toegevoegd.",
           "panel_title": "Bij meerdere MyQ-accounts bepaalt het eerste account dat het paneel toont de titel en het pictogram.",
           "panel_require_admin": "Alleen beheerders kunnen het uiterlijk van de deuren wijzigen."

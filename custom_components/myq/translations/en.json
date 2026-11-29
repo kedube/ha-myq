@@ -89,12 +89,14 @@
         "data": {
           "poll_interval": "Poll interval (seconds)",
           "enable_cameras": "Enable camera discovery and images",
+          "live_sound": "Sound in TC camera live video",
           "panel_enabled": "Show the garage panel in the sidebar",
           "panel_title": "Sidebar title",
           "panel_icon": "Sidebar icon",
           "panel_require_admin": "Only administrators can open the panel"
         },
         "data_description": {
+          "live_sound": "When off, live video doesn't open the camera's audio connection. The camera's speaker still works.",
           "panel_enabled": "Garage doors and cameras on this account are added to the panel automatically.",
           "panel_title": "With several MyQ accounts, the first account that shows the panel sets its title and icon.",
           "panel_require_admin": "Door appearance can only be changed by administrators."

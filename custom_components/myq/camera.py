@@ -586,7 +586,7 @@ class MyQTendCamera(MyQCameraBase):
                 raise CommandRejected("This camera is unavailable for live video")
             session = LegacyTendSession(self._opener_serials(device))
             session.on_video, session.on_status = on_video, self._status_changed
-            session.on_audio, session.listen = on_audio, True
+            session.on_audio, session.listen = on_audio, self.coordinator.live_sound
             await self.coordinator.async_acquire_live(session)
             # Never block the stream on the camera first reporting FULL_POWER: wake it
             # as the account's flags say (HTTP, or Tend's video service) and proceed.

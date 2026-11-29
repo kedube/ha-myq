@@ -176,6 +176,10 @@ the load on the Home Assistant host is small.
   camera's audio connection is open; until then the sound is silent. A camera
   that sends G.711 sound has it converted to Opus; one that sends Opus is
   passed on as it is.
+- **Sound in TC camera live video**, in the integration's options, is on by
+  default. Turned off, live video never opens the camera's audio connection
+  and carries no sound. The camera's speaker still works. The camera's
+  diagnostics show it as `transport.sound`.
 - No in-view pan/tilt or siren buttons. Talk through the camera with its
   [speaker](#speaker).
 - Every viewer, and every Home Assistant feature reading the stream, shares one

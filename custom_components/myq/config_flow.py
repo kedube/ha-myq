@@ -37,6 +37,7 @@ from .api.oauth import OAuthSession, find_callback, ui_locale
 from .api.tokens import Tokens
 from .const import (
     CONF_ENABLE_CAMERAS,
+    CONF_LIVE_SOUND,
     CONF_PANEL_ENABLED,
     CONF_PANEL_ICON,
     CONF_PANEL_REQUIRE_ADMIN,
@@ -482,6 +483,10 @@ class MyQOptionsFlow(OptionsFlow):
                             CONF_ENABLE_CAMERAS,
                             True,
                         ),
+                    ): bool,
+                    vol.Required(
+                        CONF_LIVE_SOUND,
+                        default=self.config_entry.options.get(CONF_LIVE_SOUND, True),
                     ): bool,
                     vol.Optional(CONF_PANEL_ENABLED, default=panel["panel_enabled"]): bool,
                     vol.Optional(CONF_PANEL_TITLE, default=panel["panel_title"]): str,

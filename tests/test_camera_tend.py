@@ -23,7 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.myq.api import tend_source
 from custom_components.myq.api.errors import AuthenticationError, CannotConnect
 from custom_components.myq.camera import MyQCamera, MyQTendCamera, _live_route
-from custom_components.myq.const import DOMAIN
+from custom_components.myq.const import CONF_LIVE_SOUND, DOMAIN
 from custom_components.myq.coordinator import Snapshot
 from custom_components.myq.device_registry import find_device
 from custom_components.myq.diagnostics import async_get_config_entry_diagnostics
@@ -245,6 +245,22 @@ async def test_reader_opens_the_camera_and_receives_its_video(hass, tend_camera,
             assert row["live_video_source"]["keyframes"] == 1
             assert url.rsplit("/", 1)[1] not in str(data)
     assert len(tend_camera.sessions) == 1
+
+
+async def test_live_video_without_sound_leaves_the_audio_connection_closed(
+    hass, tend_camera, socket_enabled
+):
+    """The option for cameras that stream better without their audio connection."""
+    camera = tend_camera.camera
+    camera.coordinator.loaded_options[CONF_LIVE_SOUND] = False
+    url = await camera.stream_source()
+    wake = AsyncMock(return_value=tend_camera.details)
+    with patch.object(camera.coordinator.video, "wake_best_effort", wake):
+        async with aiohttp.ClientSession() as http, http.get(url) as response:
+            assert response.status == 200
+            assert not tend_camera.sessions[0].listen
+            tend_camera.sessions[0].on_video(KEYFRAME)
+            assert await read_video(response, len(KEYFRAME)) == KEYFRAME
 
 
 async def test_session_closes_after_the_last_reader_and_releases_the_status_feed(

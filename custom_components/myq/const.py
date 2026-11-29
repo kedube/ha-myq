@@ -27,6 +27,8 @@ CONF_POLL_INTERVAL = "poll_interval"
 # Below a minute every full poll's reads double; the app polls only while a screen is open.
 MIN_POLL_INTERVAL = 60
 CONF_ENABLE_CAMERAS = "enable_cameras"
+# A TC camera's live video opens the camera's audio connection for its sound.
+CONF_LIVE_SOUND = "live_sound"
 CONF_PANEL_ENABLED = "panel_enabled"
 CONF_PANEL_TITLE = "panel_title"
 CONF_PANEL_ICON = "panel_icon"

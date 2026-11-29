@@ -49,6 +49,7 @@ from .api.tend import _alias
 from .api.video import Video
 from .const import (
     CONF_ENABLE_CAMERAS,
+    CONF_LIVE_SOUND,
     CONF_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
@@ -221,6 +222,10 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
     @property
     def cameras_enabled(self) -> bool:
         return self.loaded_options.get(CONF_ENABLE_CAMERAS, True)
+
+    @property
+    def live_sound(self) -> bool:
+        return self.loaded_options.get(CONF_LIVE_SOUND, True)
 
     async def _async_update_data(self) -> Snapshot:
         now = time.monotonic()
