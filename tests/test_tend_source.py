@@ -201,6 +201,9 @@ async def test_failed_start_is_refused_and_not_repeated_while_players_retry(sour
     async with http.get(url) as response:
         assert response.status == 200
     assert attempts == 2 and served.last_error is None
+    # The failed start stays counted once a later one works.
+    failures = served.status()["start_failures"]
+    assert failures == {"Tend legacy video failed or timed out": 1}
 
 
 async def test_start_is_bounded_and_a_rejection_is_reported(source, monkeypatch):
@@ -269,6 +272,7 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
     assert status["media_path"] is None and status["camera_packets"] is None
     last = dict(status["last_session"])
     assert last.pop("seconds") >= 0
+    assert 0 <= last.pop("start_seconds") <= last.pop("first_video_after")
     assert last == {
         "ended": "Tend camera stopped sending video",
         "records": 2,
@@ -458,6 +462,24 @@ async def test_playable_session_is_not_ended_by_the_keyframe_deadline(source, mo
         camera.send(record(SLICE))
         assert await read_video(response, len(record(SLICE))) == record(SLICE)
     assert not camera.sessions[0].closed and served.last_error is None
+
+
+async def test_diagnostics_time_the_start_and_its_first_video(source):
+    """The player's wait for an answer covers both: how long the camera took to open,
+    and how long until its first video, from when the session was asked for."""
+    served, camera, http = source
+    camera.gate = asyncio.Event()
+    url = await served.url()
+    request = asyncio.create_task(http.get(url))  # Answered once the session opens.
+    await asyncio.sleep(0.2)
+    camera.gate.set()
+    async with asyncio.timeout(2), await request as response:
+        status = served.status()
+        assert status["start_seconds"] >= 0.2 and status["first_video_after"] is None
+        await asyncio.sleep(0.1)
+        camera.send(record(SPS, PPS, IDR))
+        await read_video(response, len(record(SPS, PPS, IDR)))
+    assert served.status()["first_video_after"] > served.status()["start_seconds"]
 
 
 async def test_session_that_sends_no_video_is_replaced_while_its_reader_waits(source, monkeypatch):
@@ -669,6 +691,9 @@ async def test_status_reports_counts_and_no_addresses(source):
         "sessions_started": 0,
         "session_ends": {},
         "last_session": None,
+        "start_failures": {},
+        "start_seconds": None,
+        "first_video_after": None,
         "records": 0,
         "unframed_records": 0,
         "keyframes": 0,

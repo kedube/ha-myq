@@ -229,6 +229,14 @@ class TendSource:
         self.last_session: dict[str, Any] | None = None
         # Records, keyframes and unplayable keyframes as the session opened.
         self._counts_at_open = (0, 0, 0)
+        # Starts that failed, by reason: the next session that starts clears last_error.
+        self.start_failures: dict[str, int] = {}
+        # The latest start: when it was asked for, seconds until the session opened,
+        # and seconds until its first video. A player sees nothing before that video:
+        # go2rtc answers a WebRTC offer only once it has read the stream's tracks.
+        self._asked = 0.0
+        self.start_seconds: float | None = None
+        self.first_video_after: float | None = None
 
     @property
     def session(self) -> Any:
@@ -251,6 +259,9 @@ class TendSource:
             # "idle", "stopped", or why the session ended by itself.
             "session_ends": dict(self.session_ends),
             "last_session": self.last_session,
+            "start_failures": dict(self.start_failures),
+            "start_seconds": self.start_seconds,
+            "first_video_after": self.first_video_after,
             "records": self.records,
             # Records that were not H.264 with start codes, so could not be served.
             "unframed_records": self.unframed,
@@ -351,11 +362,13 @@ class TendSource:
 
     async def _begin(self) -> None:
         """Open the camera session and take ownership of it, or record why not."""
+        asked = time.monotonic()
         try:
             async with self._session_lock:
                 # A new session's stream: its continuity counters and audio.
                 self._mux, self._audio, self.audio_started_after = TsMuxer(), LiveAudio(), None
                 self._video_came.clear()
+                self._asked, self.start_seconds, self.first_video_after = asked, None, None
                 self._video_pts, self._picture_sliced = None, False
                 try:
                     async with asyncio.timeout(START_TIMEOUT):
@@ -364,22 +377,23 @@ class TendSource:
                         session = await self._open_session(self._record, self._audio_frame)
                 except TimeoutError:
                     message = "The camera did not start sending video in time"
-                    self._failed(message)
+                    self._start_failed(message)
                     raise CannotConnect(message) from None
                 except MyQError as error:
-                    self._failed(str(error))
+                    self._start_failed(str(error))
                     raise
                 except Exception:
                     # A defect, not a camera answer: it still must not be retried by
                     # every player once a second.
                     _LOGGER.exception("Unexpected error while starting camera video")
                     message = "The camera stream could not start"
-                    self._failed(message)
+                    self._start_failed(message)
                     raise CannotConnect(message) from None
                 self.sessions += 1
                 self.last_error = None
                 self._session = session
                 self._opened = time.monotonic()
+                self.start_seconds = round(self._opened - asked, 1)
                 self._counts_at_open = (self.records, self.keyframes, self.unplayable_keyframes)
                 self._watch = asyncio.create_task(self._watch_session(session))
                 if not self._readers:
@@ -392,6 +406,11 @@ class TendSource:
     def _failed(self, message: str) -> None:
         self.last_error = message
         self._retry_at = time.monotonic() + RETRY_SECONDS
+
+    def _start_failed(self, message: str) -> None:
+        if message in self.start_failures or len(self.start_failures) < MAX_END_REASONS:
+            self.start_failures[message] = self.start_failures.get(message, 0) + 1
+        self._failed(message)
 
     def _unsubscribe(self, reader: _Reader) -> None:
         reader.ended = True
@@ -457,7 +476,9 @@ class TendSource:
         still on its way; until it arrives, each record brings the silence since the
         last one.
         """
-        self._video_came.set()
+        if not self._video_came.is_set():
+            self._video_came.set()
+            self.first_video_after = round(time.monotonic() - self._asked, 1)
         units = nal_units(record)
         if not units:
             self.unframed += 1
@@ -606,6 +627,8 @@ class TendSource:
             "records": self.records - records,
             "keyframes": self.keyframes - keyframes,
             "unplayable_keyframes": self.unplayable_keyframes - unplayable,
+            "start_seconds": self.start_seconds,
+            "first_video_after": self.first_video_after,
             **_media_counts(getattr(session, "media", None)),
         }
         if ended in self.session_ends or len(self.session_ends) < MAX_END_REASONS:

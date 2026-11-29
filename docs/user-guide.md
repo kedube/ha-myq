@@ -203,11 +203,15 @@ the load on the Home Assistant host is small.
   `unplayable_keyframes` counts keyframes that came before the picture's
   settings (its parameter sets), so no player could start from them. These are
   the diagnostics file's, not attributes of the camera entity.
+- `start_failures` counts camera sessions that could not start, by reason.
+  `start_seconds` is how long the latest session took to open after a player
+  asked for it, and `first_video_after` how long until its first video. No
+  player shows a picture before that video arrives.
 - `session_ends` counts how camera sessions ended: `idle` (nobody was
   watching), `stopped` (turned off or stopped by Home Assistant), or the reason a
   session ended by itself. `last_session` keeps the latest one's route, packet
   counts, length in seconds, and how many video records and keyframes it served
-  or could not, after the session is gone.
+  or could not, and its start times, after the session is gone.
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.

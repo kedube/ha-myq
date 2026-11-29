@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics count camera sessions that could not start, by
+  reason (`start_failures`). Before, a failed start left no trace once a later
+  one worked. They also time the latest start: seconds until the session opened
+  (`start_seconds`) and until its first video (`first_video_after`), also kept
+  in `last_session`.
+
 ## [0.26] - 2026-11-28
 
 ### Added
