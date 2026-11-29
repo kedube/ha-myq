@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.31] - 2026-11-29
+
 ### Fixed
 
 - A TC camera's live video drops fewer frames. A frame whose pieces are slow to
