@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.35] - 2026-11-29
+
 ### Added
 
 - A TC camera's diagnostics say whether MyQ's camera service listed the camera
