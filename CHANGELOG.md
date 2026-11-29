@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.38] - 2026-11-29
+
 ### Added
 
 - Live video in the sidebar panel and MyQ door cards has a **Hold to talk**
