@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.32] - 2026-11-29
+
 ### Added
 
 - A failed sign-in to MyQ's camera service says which step it stopped at:
