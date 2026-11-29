@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.27] - 2026-11-29
+
 ### Added
 
 - A TC camera's diagnostics count camera sessions that could not start, by
