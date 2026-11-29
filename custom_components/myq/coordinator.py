@@ -1,5 +1,6 @@
 """Share cloud polling across all entities; camera outages do not hide doors."""
 
+import asyncio
 import logging
 import math
 import time
@@ -777,6 +778,11 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self._status_started = False
         await self.status_monitor.pause()
         self._stop_camera_refreshes()
+
+    async def async_stop_live_video(self) -> None:
+        """End every TC camera's live video, and wait until each camera was told."""
+        sources = list(self.video_sources.values())
+        await asyncio.gather(*(source.stop() for source in sources), return_exceptions=True)
 
     async def async_shutdown(self) -> None:
         if self._settle_unsub is not None:

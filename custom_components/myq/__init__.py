@@ -6,7 +6,8 @@ from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -102,6 +103,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyQConfigEntry) -> bool:
     coordinator.link_camera_devices()
     entry.async_on_unload(coordinator.async_add_listener(coordinator.link_camera_devices))
     await coordinator.async_start_status()
+
+    async def stopping(_event: Event) -> None:
+        # Stopping Home Assistant does not unload entries, so without this the account's
+        # camera service connection is dropped, never signed out of. Live video ends
+        # first: each camera is told to stop over that connection.
+        await coordinator.async_stop_live_video()
+        await coordinator.status_monitor.close()
+
+    # Not listen_once: its remover, called on a later unload, would log an error.
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, stopping))
     entry.async_on_unload(entry.add_update_listener(async_options_updated))
     return True
 

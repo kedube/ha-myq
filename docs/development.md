@@ -206,7 +206,9 @@ Live video takes one of two paths in `camera.py`:
   app's ConnectionManager does. Status pushes arrive on it, and each live view
   and talk attaches a `LegacyTendSession` to it instead of signing in. Live views
   never pause it, and it starts even when a view opened first (Frigate's, from
-  startup). Only one
+  startup). Stopping Home Assistant unloads no entries, so a stop listener in
+  `async_setup_entry` ends every source's live video, then closes the monitor,
+  which signs the connection out (action 408). Only one
   video or audio request is outstanding on it at a time, as the camera's answer
   can name only the account. A view that cannot get the connection within
   `LIVE_CONNECT_SECONDS` signs in with a connection of its own. Camera commands

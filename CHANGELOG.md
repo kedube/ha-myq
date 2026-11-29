@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Stopping or restarting Home Assistant signs out of MyQ's camera service, after
+  ending live video, instead of dropping the connection.
+
 ## [0.38] - 2026-11-29
 
 ### Added

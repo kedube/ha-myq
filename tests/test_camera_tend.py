@@ -660,8 +660,15 @@ async def test_failed_camera_details_read_keeps_the_stream_and_the_video(
 
 
 async def test_stopping_home_assistant_ends_the_camera_session(hass, tend_camera, socket_enabled):
-    """Stopping does not remove entities, so nothing else would tell the camera to stop."""
+    """Stopping does not remove entities, so nothing else would tell the camera to stop.
+
+    Nor does it unload entries: the account's camera service connection signs out once
+    the camera has been told, instead of being dropped.
+    """
     camera = tend_camera.camera
+    monitor = camera.coordinator.status_monitor
+    camera_told: list[bool] = []
+    monitor.close.side_effect = lambda: camera_told.append(tend_camera.sessions[0].closed)
     with patch.object(
         camera.coordinator.video, "wake_best_effort", AsyncMock(return_value=tend_camera.details)
     ):
@@ -673,6 +680,7 @@ async def test_stopping_home_assistant_ends_the_camera_session(hass, tend_camera
                 async with asyncio.timeout(2):
                     await response.content.read()
     assert tend_camera.sessions[0].closed and not camera.coordinator._live_owners
+    assert camera_told == [True]
 
 
 async def test_diagnostics_show_how_far_a_start_under_way_has_got(

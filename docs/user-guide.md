@@ -194,7 +194,8 @@ the load on the Home Assistant host is small.
   account's camera status, as the MyQ app does, so opening a view needs no
   sign-in. In the camera's diagnostics, `transport.signaling` is `shared`, or
   `own` when the view had to sign in for itself because that connection could
-  not open.
+  not open. When Home Assistant stops, live video ends first, then that
+  connection signs out.
 - MyQ's camera service lists each camera with the details its video needs.
   `transport.camera_listed_by` is `alias` when it listed the camera under the
   camera's own name, or `opener` when the camera was found through the serial
