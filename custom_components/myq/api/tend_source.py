@@ -23,7 +23,7 @@ import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from aiohttp import web
@@ -59,6 +59,10 @@ NO_VIDEO = "The camera sent no video"
 # request straight away. A session that stops sooner ends as any other.
 RENEW_AFTER_SECONDS = 60
 CAMERA_STOPPED = "Tend camera stopped sending video"
+# A gap at least this long between two records of one session is kept for diagnostics:
+# players saw the picture stand still while the session stayed open.
+PAUSE_SECONDS = 2.0
+RECENT_PAUSES = 16  # Pauses kept for diagnostics, the latest first.
 # Chunks one reader may fall behind before it restarts at a keyframe: about 15 seconds
 # of pictures (20 a second) and sound (50 a second).
 MAX_PENDING = 1024
@@ -237,6 +241,9 @@ class TendSource:
         self.renewal_gaps: list[float] = []
         self._last_video_at = 0.0
         self._renewing_from: float | None = None
+        # Gaps of PAUSE_SECONDS or more within a session: how many, and the latest ones.
+        self.video_pauses = 0
+        self.recent_video_pauses: list[dict[str, Any]] = []
         self.records = 0
         self.unframed = 0
         self.keyframes = 0
@@ -253,8 +260,8 @@ class TendSource:
         # a session's own counts go with its media.
         self.session_ends: dict[str, int] = {}
         self.recent_sessions: list[dict[str, Any]] = []
-        # Records, keyframes and unplayable keyframes as the session opened.
-        self._counts_at_open = (0, 0, 0)
+        # Records, keyframes, unplayable keyframes and pauses as the session opened.
+        self._counts_at_open = (0, 0, 0, 0)
         # Starts that failed, by reason, and the latest few: the next session that
         # starts clears last_error.
         self.start_failures: dict[str, int] = {}
@@ -287,6 +294,8 @@ class TendSource:
             "sessions_started": self.sessions,
             "sessions_renewed": self.sessions_renewed,
             "renewal_gaps": list(self.renewal_gaps),
+            "video_pauses": self.video_pauses,
+            "recent_video_pauses": [dict(pause) for pause in self.recent_video_pauses],
             # "idle", "stopped", or why the session ended by itself.
             "session_ends": dict(self.session_ends),
             "recent_sessions": [dict(ended) for ended in self.recent_sessions],
@@ -426,7 +435,12 @@ class TendSource:
                 self._session = session
                 self._opened = time.monotonic()
                 self.start_seconds = round(self._opened - asked, 1)
-                self._counts_at_open = (self.records, self.keyframes, self.unplayable_keyframes)
+                self._counts_at_open = (
+                    self.records,
+                    self.keyframes,
+                    self.unplayable_keyframes,
+                    self.video_pauses,
+                )
                 self._watch = asyncio.create_task(self._watch_session(session))
                 if not self._readers:
                     # Whoever asked has left; keep it for their retry, briefly.
@@ -542,6 +556,8 @@ class TendSource:
                 gap = round(max(0.0, now - self._renewing_from), 1)
                 self.renewal_gaps = [gap, *self.renewal_gaps][:RECENT_SESSIONS]
                 self._renewing_from = None
+        elif (gap := now - self._last_video_at) >= PAUSE_SECONDS:
+            self._note_pause(gap)
         self._last_video_at = now
         units = nal_units(record)
         if not units:
@@ -601,6 +617,17 @@ class TendSource:
             if reader.put(chunk, keyframe):
                 self.readers_started += 1
                 self.readers_with_audio += audio
+
+    def _note_pause(self, seconds: float) -> None:
+        """Keep a gap between two records of one session, from when it began."""
+        self.video_pauses += 1
+        began = datetime.now(UTC) - timedelta(seconds=seconds)
+        pause = {
+            # To match with a recording's own clock.
+            "began_at": began.isoformat(timespec="seconds"),
+            "seconds": round(seconds, 1),
+        }
+        self.recent_video_pauses = [pause, *self.recent_video_pauses][:RECENT_PAUSES]
 
     async def _watch_session(self, session: VideoSession) -> None:
         """End every reader when the camera session ends, or never becomes playable.
@@ -699,7 +726,7 @@ class TendSource:
 
     def _session_ended(self, session: VideoSession, ended: str) -> None:
         """Keep an ending session's counts for diagnostics, and count how it ended."""
-        records, keyframes, unplayable = self._counts_at_open
+        records, keyframes, unplayable, pauses = self._counts_at_open
         summary = {
             "ended": ended,
             # The time it ended, to match with a recording's own clock.
@@ -708,6 +735,7 @@ class TendSource:
             "records": self.records - records,
             "keyframes": self.keyframes - keyframes,
             "unplayable_keyframes": self.unplayable_keyframes - unplayable,
+            "video_pauses": self.video_pauses - pauses,
             "start_seconds": self.start_seconds,
             "first_video_after": self.first_video_after,
             **_media_counts(getattr(session, "media", None)),

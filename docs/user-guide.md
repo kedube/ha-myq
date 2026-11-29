@@ -271,6 +271,11 @@ the load on the Home Assistant host is small.
   counts these; `session_ends` counts each as `Tend camera stopped sending
   video`. `renewal_gaps` lists the latest 8 pauses in seconds, the latest first:
   from the last video before each renewal to the first video after it.
+- A camera can also stall for a while without ending its session. Any gap of 2
+  seconds or more between two pieces of a session's video counts in
+  `video_pauses`. `recent_video_pauses` lists the latest 16, the latest first:
+  when each began (UTC) and how many seconds it lasted. Each of `recent_sessions`
+  counts its own.
 - A start that loses its connection to MyQ's camera service, or times out on
   it, is tried again once straight away, so the player keeps waiting. The
   reason names where it failed. For a sign-in, it also names the step it

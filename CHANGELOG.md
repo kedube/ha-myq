@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 - A TC camera's diagnostics list how long the picture stood still at each of the
   latest renewals (`renewal_gaps`): from the last video before the camera
   stopped to the first video of the new session.
+- A TC camera's diagnostics also count the times its video stopped for 2 seconds
+  or more while the session stayed open (`video_pauses`). They list when the
+  latest 16 began and how long each lasted (`recent_video_pauses`), and each
+  ended session gives its own count.
 
 ## [0.36] - 2026-11-29
 

@@ -312,7 +312,42 @@ async def test_a_camera_that_stops_after_streaming_is_renewed_while_readers_wait
     assert status["sessions_renewed"] == 1 and status["sessions_started"] == 2
     (gap,) = status["renewal_gaps"]  # From the last video before to the first after.
     assert 0 <= gap < 2
+    assert status["video_pauses"] == 0  # The gap between sessions is not one.
     assert status["session_ends"]["Tend camera stopped sending video"] == 1
+
+
+async def test_a_pause_within_a_session_is_kept_with_when_it_began(source, monkeypatch):
+    """A camera that stalls without ending its session: the picture stands still."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "PAUSE_SECONDS", 0.1)
+    url = await served.url()
+    async with http.get(url) as response:
+        camera.send(record(SPS, PPS, IDR))  # The session's first video is no pause.
+        await read(response, PACKET_SIZE)
+        await asyncio.sleep(0.15)
+        camera.send(record(SLICE))
+        camera.send(record(SLICE))  # Straight after: no pause.
+        status = served.status()
+        assert status["video_pauses"] == 1
+        (pause,) = status["recent_video_pauses"]
+        assert 0.1 <= pause["seconds"] < 1
+        assert datetime.fromisoformat(pause["began_at"]).tzinfo is not None
+        camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
+        async with asyncio.timeout(2):
+            await response.content.read()
+    await until(lambda: served.recent_sessions)
+    assert served.status()["recent_sessions"][0]["video_pauses"] == 1
+
+
+async def test_only_the_latest_pauses_are_kept(source):
+    served, _, _ = source
+    for seconds in range(tend_source.RECENT_PAUSES + 3):
+        served._note_pause(float(seconds))
+    status = served.status()
+    assert status["video_pauses"] == tend_source.RECENT_PAUSES + 3
+    pauses = status["recent_video_pauses"]
+    assert len(pauses) == tend_source.RECENT_PAUSES
+    assert pauses[0]["seconds"] == tend_source.RECENT_PAUSES + 2  # The latest first.
 
 
 async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(source, monkeypatch):
@@ -363,6 +398,7 @@ async def test_diagnostics_keep_how_sessions_ended_and_the_last_ones_counts(sour
         "records": 2,
         "keyframes": 1,
         "unplayable_keyframes": 0,
+        "video_pauses": 0,
         "media_path": "relay",
         "camera_datagrams": 55,
         "camera_packets": 40,
@@ -788,6 +824,8 @@ async def test_status_reports_counts_and_no_addresses(source):
         "sessions_started": 0,
         "sessions_renewed": 0,
         "renewal_gaps": [],
+        "video_pauses": 0,
+        "recent_video_pauses": [],
         "session_ends": {},
         "recent_sessions": [],
         "start_failures": {},
