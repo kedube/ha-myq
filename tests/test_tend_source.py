@@ -615,6 +615,23 @@ async def test_diagnostics_time_the_start_and_its_first_video(source):
     assert served.status()["first_video_after"] > served.status()["start_seconds"]
 
 
+async def test_a_start_under_way_says_how_long_it_has_run_and_how_far_it_got(source):
+    """A diagnostics file saved while the camera is still being asked is not blank."""
+    served, camera, http = source
+    camera.gate = asyncio.Event()
+    url = await served.url()
+    request = asyncio.create_task(http.get(url))
+    await until(lambda: served.status()["starting"])
+    served.opening = type("Opening", (), {"transport": {"modes_tried": [9, 9]}})()
+    await asyncio.sleep(0.2)
+    status = served.status()
+    assert status["starting_for"] >= 0.2 and status["transport"] == {"modes_tried": [9, 9]}
+    served.opening = None
+    camera.gate.set()
+    async with asyncio.timeout(2), await request:
+        assert served.status()["starting_for"] is None
+
+
 async def test_session_that_sends_no_video_is_replaced_while_its_reader_waits(source, monkeypatch):
     """A camera's first session sometimes gets no video at all, and the next one does."""
     served, camera, http = source
@@ -820,6 +837,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "address_served": False,
         "session_open": False,
         "starting": False,
+        "starting_for": None,
         "readers": 0,
         "sessions_started": 0,
         "sessions_renewed": 0,

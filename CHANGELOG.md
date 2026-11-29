@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
   control the camera.
 - The MyQ live view card talks through TC cameras too: choose the camera's
   speaker in the card editor (`speaker`).
+- Diagnostics saved while a TC camera's live video is still starting show how
+  long the start has run (`starting_for`) and, under `transport`, the video
+  modes tried so far and what the camera answered.
 
 ## [0.37] - 2026-11-29
 

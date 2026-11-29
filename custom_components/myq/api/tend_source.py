@@ -256,6 +256,8 @@ class TendSource:
         self.last_error: str | None = None
         # How the latest session reached the camera (modes tried, flags), set by its owner.
         self.last_transport: dict[str, Any] | None = None
+        # The session its owner is opening, for diagnostics: how far its start has got.
+        self.opening: Any = None
         # How sessions ended, by reason, and what the latest ones to end had received:
         # a session's own counts go with its media.
         self.session_ends: dict[str, int] = {}
@@ -271,6 +273,7 @@ class TendSource:
         # and seconds until its first video. A player sees nothing before that video:
         # go2rtc answers a WebRTC offer only once it has read the stream's tracks.
         self._asked = 0.0
+        self._begun: float | None = None  # When the start under way began.
         self.start_seconds: float | None = None
         self.first_video_after: float | None = None
 
@@ -285,11 +288,15 @@ class TendSource:
     def status(self) -> dict[str, Any]:
         """Counts and this integration's own error text; no addresses or identifiers."""
         media = getattr(self._session, "media", None)
-        transport = getattr(self._session, "transport", None)
+        # A session still opening shows the modes tried so far and what the camera said.
+        transport = getattr(self._session or self.opening, "transport", None)
+        begun = self._begun if self._start is not None else None
         return {
             "address_served": self._url is not None,
             "session_open": self._session is not None,
             "starting": self._start is not None,
+            # Seconds the start under way has run: it fails after START_TIMEOUT.
+            "starting_for": None if begun is None else round(time.monotonic() - begun, 1),
             "readers": len(self._readers),
             "sessions_started": self.sessions,
             "sessions_renewed": self.sessions_renewed,
@@ -403,7 +410,7 @@ class TendSource:
 
     async def _begin(self) -> None:
         """Open the camera session and take ownership of it, or record why not."""
-        asked = time.monotonic()
+        asked = self._begun = time.monotonic()
         try:
             async with self._session_lock:
                 # A new session's stream: its continuity counters and audio.
@@ -447,7 +454,7 @@ class TendSource:
                     self._arm_idle()
         finally:
             if self._start is asyncio.current_task():
-                self._start = None
+                self._start = self._begun = None
 
     def _failed(self, message: str) -> None:
         self.last_error = message

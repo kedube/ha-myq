@@ -675,6 +675,41 @@ async def test_stopping_home_assistant_ends_the_camera_session(hass, tend_camera
     assert tend_camera.sessions[0].closed and not camera.coordinator._live_owners
 
 
+async def test_diagnostics_show_how_far_a_start_under_way_has_got(
+    hass, tend_camera, socket_enabled
+):
+    """Saved while the camera is still being asked: how long, and the modes tried."""
+    camera = tend_camera.camera
+    starting = asyncio.Event()
+
+    async def start(alias, token):
+        tend_camera.sessions[-1].transport = {"video_mode": None, "modes_tried": [9, 9]}
+        starting.set()
+        await asyncio.Event().wait()
+
+    async def source():
+        data = await async_get_config_entry_diagnostics(hass, tend_camera.entry)
+        return data["devices"][0]["live_video_source"]
+
+    wake = AsyncMock(return_value=tend_camera.details)
+    with (
+        patch.object(camera.coordinator.video, "wake_best_effort", wake),
+        patch.object(FakeTendSession, "_start", side_effect=start),
+    ):
+        async with aiohttp.ClientSession() as http:
+            request = asyncio.create_task(http.get(await camera.stream_source()))
+            await starting.wait()
+            during = await source()
+            assert during["starting"] and during["starting_for"] >= 0
+            assert during["transport"]["modes_tried"] == [9, 9]
+            await camera._source.stop()
+            async with asyncio.timeout(2), await request as response:
+                assert response.status == 503
+    after = await source()
+    assert not after["starting"] and after["starting_for"] is None
+    assert after["transport"]["modes_tried"] == [9, 9] and camera._source.opening is None
+
+
 async def test_account_flags_hand_waking_and_failing_modes_to_tend(hass, tend_camera):
     camera = tend_camera.camera
     details = {

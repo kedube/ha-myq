@@ -246,6 +246,9 @@ the load on the Home Assistant host is small.
   `start_seconds` is how long the latest session took to open after a player
   asked for it, and `first_video_after` how long until its first video. No
   player shows a picture before that video arrives.
+  While a session is still starting, `starting` is true and `starting_for` is
+  how many seconds the start has run; a start gives up after 150 seconds.
+  `transport` then shows the video modes tried so far and their results.
 - `session_ends` counts how camera sessions ended: `idle` (nobody was
   watching), `stopped` (turned off or stopped by Home Assistant), or the reason a
   session ended by itself. `Tend camera stopped sending video` means no video
