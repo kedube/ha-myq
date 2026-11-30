@@ -456,9 +456,9 @@ for users allowed to control the camera.
 - TC cameras talk through their **Speaker**, over the live view's audio
   connection. The first press asks for microphone permission; the microphone
   then stays open, muted, until the live view stops. The button turns red once
-  the camera is listening. Home Assistant keeps about 0.1 s of sound in hand,
-  and never more than 0.2 s: after a network hiccup, a moment of speech is
-  skipped rather than delaying the rest of the talk.
+  the camera is listening. Home Assistant holds about 0.1 s of sound before
+  sending it on. If more than 0.2 s builds up after a network hiccup, a moment
+  of speech is skipped rather than delaying the rest of the talk.
 - Cameras on the WebRTC route play in a live view of the panel's own, which
   sends the microphone on the same connection and unmutes it with the camera's
   microphone buttons. With several viewers, only the first viewer can talk.

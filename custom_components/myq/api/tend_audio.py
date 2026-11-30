@@ -36,12 +36,17 @@ MAX_SECONDS = 120  # The longest clip sent in one talk.
 # A live talk's microphone audio arrives as 16-bit mono PCM at this rate.
 MICROPHONE_RATE = 16000
 LIVE_HOLD_FRAMES = 6  # 120 ms, as the app's AUDIO_CAPTURE_PRE_BUFFERING_TIME_IN_MS.
-# A live talk's queue longer than this (200 ms) is cut back to LIVE_HOLD_FRAMES: sound
-# that arrives in a burst would otherwise keep the rest of the talk that much later.
+# A live talk's queue longer than this (200 ms) while sending keeps to its schedule is
+# cut back to LIVE_HOLD_FRAMES: sound that arrived in a burst would otherwise keep the
+# rest of the talk that much later.
 LIVE_MAX_FRAMES = 10
-# Sending this far behind its schedule goes on from now, without the backlog, rather
-# than sending it all at once and leaving the camera that much behind.
-LIVE_MAX_BEHIND_FRAMES = 2
+# Sending up to this far behind its schedule catches up, as a short delay in Home
+# Assistant holds up the sound's arrival as much as its sending, and the camera's
+# own buffer covers the gap. Further behind (a stall), it goes on from now with the
+# queue cut back the same way, rather than sending the backlog all at once.
+LIVE_MAX_BEHIND_FRAMES = LIVE_HOLD_FRAMES
+# The most a talk queues while its sending is held up: a second.
+LIVE_LIMIT_FRAMES = 50
 # How long a talk waits for the camera's own sound to learn its codec, when the camera
 # lists none.
 HEAR_SECONDS = 3.0
@@ -365,11 +370,12 @@ class LiveTalk:
 
     Frames wait until LIVE_HOLD_FRAMES are queued, as the app holds 120 ms of sound
     before it sends, then go out one every 20 ms. After a gap in the sound (an
-    underrun) the hold begins again. The queue is kept short, so what the camera plays
-    stays close to what is being said: beyond LIVE_MAX_FRAMES it is cut back to the
-    hold, and sending that falls LIVE_MAX_BEHIND_FRAMES behind (a stall) goes on from
-    now with the queue cut back the same way. Either way the oldest frames are dropped:
-    a skip, rather than a delay for the rest of the talk.
+    underrun) the hold begins again. Sending a little behind catches up. The queue is
+    kept short, so what the camera plays stays close to what is being said: beyond
+    LIVE_MAX_FRAMES while sending keeps to its schedule (a burst), it is cut back to the
+    hold, and sending more than LIVE_MAX_BEHIND_FRAMES behind (a stall) goes on from now
+    with the queue cut back the same way. Either way the oldest frames are dropped: a
+    skip, rather than a delay for the rest of the talk.
     """
 
     def __init__(
@@ -395,14 +401,13 @@ class LiveTalk:
             return
         queued = self._clock()
         self._frames.extend((frame, queued) for frame in self._encoder.encode(pcm))
-        if len(self._frames) > LIVE_MAX_FRAMES:
-            self._cut()
+        self._cut(LIVE_LIMIT_FRAMES)
         if len(self._frames) >= LIVE_HOLD_FRAMES:
             self._wake.set()
 
-    def _cut(self) -> None:
-        """Drop the oldest frames down to LIVE_HOLD_FRAMES."""
-        while len(self._frames) > LIVE_HOLD_FRAMES:
+    def _cut(self, keep: int = LIVE_HOLD_FRAMES) -> None:
+        """Drop the oldest frames down to ``keep``."""
+        while len(self._frames) > keep:
             self._frames.popleft()
             self.dropped += 1
 
@@ -424,18 +429,20 @@ class LiveTalk:
                     self.underruns += 1  # The queue ran dry, and filled up again.
                 began, sent = self._clock(), 0
                 while self._frames:
+                    behind = self._clock() - (began + sent * frame_seconds)
+                    if behind > LIVE_MAX_BEHIND_FRAMES * frame_seconds:
+                        self.stalls += 1
+                        self._cut()
+                        began, sent = self._clock(), 0
+                    elif behind < frame_seconds and len(self._frames) > LIVE_MAX_FRAMES:
+                        self._cut()  # A burst: sending keeps to its schedule.
                     frame, queued = self._frames.popleft()
                     wait = self._clock() - queued
                     self.waited += wait
                     self.longest_wait = max(self.longest_wait, wait)
                     await self._talk.send_frame(self.frames_sent, frame)
                     self.frames_sent, sent = self.frames_sent + 1, sent + 1
-                    behind = self._clock() - (began + sent * frame_seconds)
-                    if behind > LIVE_MAX_BEHIND_FRAMES * frame_seconds:
-                        self.stalls += 1
-                        self._cut()
-                        began, sent, behind = self._clock(), 0, 0.0
-                    await sleep(max(0.0, -behind))
+                    await sleep(max(0.0, began + sent * frame_seconds - self._clock()))
                 if self._finishing:
                     return
         finally:

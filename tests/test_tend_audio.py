@@ -436,14 +436,16 @@ async def test_live_talk_that_falls_behind_drops_its_oldest_audio():
     live = LiveTalk(talk, "opus")
     live.feed(pcm(0.2))  # Nothing sends yet: the task has not started.
     assert len(live._frames) == tend_audio.LIVE_MAX_FRAMES and live.dropped == 0
-    # More than LIVE_MAX_FRAMES is cut back to the hold, not to the limit.
+    # While nothing is sent, a second of sound at most is kept.
     live.feed(pcm(2.0))
-    assert len(live._frames) == tend_audio.LIVE_HOLD_FRAMES
-    assert live.dropped == 110 - tend_audio.LIVE_HOLD_FRAMES
+    assert len(live._frames) == tend_audio.LIVE_LIMIT_FRAMES
+    assert live.dropped == 110 - tend_audio.LIVE_LIMIT_FRAMES
     live.finish()
     await asyncio.wait_for(live.run(no_wait), 1)
+    # Sending keeps to its schedule, so the queue is cut back to the hold, not the limit.
     assert sum(step[0] == "data" for step in talk.sent) == tend_audio.LIVE_HOLD_FRAMES
     assert live.frames_sent == tend_audio.LIVE_HOLD_FRAMES
+    assert live.dropped == 110 - tend_audio.LIVE_HOLD_FRAMES
 
 
 class FakeClock:
@@ -461,11 +463,13 @@ class FakeClock:
 
 
 class TimedTalk(RecordingTalk):
-    """Records when each frame was sent; sending frame ``stall_at`` takes ``stall`` seconds."""
+    """Records when each frame was sent; sending frame ``stall_at`` takes ``stall`` seconds,
+    and then ``after_stall`` runs (sound that arrived meanwhile, say)."""
 
     def __init__(self, clock, stall_at=None, stall=0.0):
         super().__init__()
         self.clock, self.stall_at, self.stall = clock, stall_at, stall
+        self.after_stall = None
         self.times = []
 
     async def send_frame(self, sequence, frame):
@@ -473,6 +477,45 @@ class TimedTalk(RecordingTalk):
         await super().send_frame(sequence, frame)
         if sequence == self.stall_at:
             self.clock.now += self.stall
+            if self.after_stall is not None:
+                self.after_stall()
+
+
+async def talk_through(live, clock, audio):
+    """Feed ``audio``, let the talk send everything it queues, then finish it."""
+    task = asyncio.create_task(live.run(clock.sleep))
+    live.feed(audio)
+    for _ in range(200):
+        await asyncio.sleep(0)
+    live.finish()
+    await asyncio.wait_for(task, 1)
+
+
+async def test_live_talk_catches_up_after_a_short_delay():
+    # Home Assistant busy for 100 ms: the sound that came meanwhile arrives late too.
+    clock = FakeClock()
+    talk = TimedTalk(clock, stall_at=2, stall=0.1)
+    live = LiveTalk(talk, "opus", clock=clock)
+    talk.after_stall = lambda: live.feed(pcm(0.1))
+    await talk_through(live, clock, pcm(0.2))
+    # Twelve queued after the delay, more than LIVE_MAX_FRAMES, but nothing is dropped.
+    assert live.stalls == 0 and live.dropped == 0 and live.frames_sent == 15
+    # The four frames owed and the one due go at once, then sending is back on schedule.
+    late = talk.times[3:8]
+    assert late == [pytest.approx(talk.times[2] + 0.1)] * 5
+    assert round(talk.times[8] - talk.times[7], 3) == 0.02
+
+
+async def test_live_talk_cuts_a_burst_back_to_the_hold():
+    # Sending keeps to its schedule while 100 ms of sound arrives at once.
+    clock = FakeClock()
+    talk = TimedTalk(clock, stall_at=2)
+    live = LiveTalk(talk, "opus", clock=clock)
+    talk.after_stall = lambda: live.feed(pcm(0.1))
+    await talk_through(live, clock, pcm(0.2))
+    # Twelve queued: cut back to the hold.
+    assert live.stalls == 0 and live.dropped == 12 - tend_audio.LIVE_HOLD_FRAMES
+    assert live.frames_sent == 3 + tend_audio.LIVE_HOLD_FRAMES
 
 
 async def test_live_talk_that_stalls_goes_on_from_now_without_its_backlog():

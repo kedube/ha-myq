@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Talking to a TC camera no longer skips sound after a short delay in Home
+  Assistant. 0.47 cut the sound back whenever sending ran 40 ms late, or more
+  than 200 ms of sound was waiting, though sound that arrived during the delay
+  was late too. Sending up to 120 ms behind now catches up without skipping,
+  as before 0.47. Sound is skipped only after a stall of more than 120 ms, or a
+  burst of more than 200 ms while sending keeps to its schedule.
+
 ## [0.47] - 2026-11-30
 
 ### Added

@@ -196,10 +196,13 @@ Live video takes one of two paths in `camera.py`:
   mono PCM at 16 kHz in binary messages of 20 ms, led by that handler's byte. `LiveTalk`
   encodes the audio as it arrives (`FrameEncoder`) and holds
   `LIVE_HOLD_FRAMES` (120 ms, as the app) before sending a DATA every 20 ms. It
-  keeps the delay from growing: a queue longer than `LIVE_MAX_FRAMES` (a burst of
-  sound) is cut back to the hold, and sending that falls `LIVE_MAX_BEHIND_FRAMES`
+  keeps the delay from growing. Sending a little behind catches up, as a short delay
+  in Home Assistant holds up the sound's arrival as much as its sending. A queue
+  longer than `LIVE_MAX_FRAMES` while sending keeps to its schedule (a burst of
+  sound) is cut back to the hold, and sending more than `LIVE_MAX_BEHIND_FRAMES`
   behind (a stall) goes on from now with the queue cut back the same way, instead of
-  sending the backlog at once. It counts the frames it drops, its underruns and
+  sending the backlog at once. While nothing is sent, the queue keeps at most
+  `LIVE_LIMIT_FRAMES`. It counts the frames it drops, its underruns and
   stalls, and how long each frame waited, for the talk's diagnostics. Ending the subscription
   finishes the talk; `MAX_TALK_SECONDS` ends it by itself with an `ended` event.
   The handler stays registered until the browser unsubscribes, so audio already on
