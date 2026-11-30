@@ -15,7 +15,7 @@ from urllib.parse import quote
 from .account_access import AccountAccess
 from .client import Client
 from .const import GDO
-from .errors import AccessDenied, CannotConnect, CommandRejected, ProtocolError
+from .errors import AccessDenied, CannotConnect, CommandRejected, ProtocolError, ServiceRefused
 from .models import Device
 
 LIGHT_TIMER_SECONDS = (90, 150, 210, 270)
@@ -144,13 +144,10 @@ class GarageSettings:
         try:
             response = await self.client.request("GET", GDO, self._path(device, endpoint))
             value = _decode(endpoint, response.json())
-        except ProtocolError as err:
-            # These fixed status messages originate in our HTTP layer. Other
-            # malformed/transient responses must not permanently disable support.
-            if str(err) not in {
-                "Unexpected MyQ HTTP status 404",
-                "Unexpected MyQ HTTP status 405",
-            }:
+        except ServiceRefused as err:
+            # An opener without this setting answers 404 or 405. Other refusals and
+            # malformed or transient responses must not permanently disable support.
+            if err.status not in {404, 405}:
                 raise
             value = {}
         ttl = _READ_TTL if value else _UNSUPPORTED_TTL

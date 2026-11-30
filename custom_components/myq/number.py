@@ -4,9 +4,11 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import EntityCategory
 
 from .camera_entities import camera_entities
+from .climate_entities import thermostat_number_entities
 from .entity import MyQEntity, discover_entities
 from .exceptions import translated
 from .garage_entities import garage_number_entities
+from .option_entities import option_number_entities
 
 PARALLEL_UPDATES = 0
 
@@ -14,6 +16,8 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     def factory(device):
         yield from garage_number_entities(entry.runtime_data, device)
+        yield from thermostat_number_entities(entry.runtime_data, device)
+        yield from option_number_entities(entry.runtime_data, device)
         yield from camera_entities(entry.runtime_data, device, "number")
         data = entry.runtime_data.data.cameras.get(device.key, {})
         cap = data.get("cap", {}).get("spk", {})

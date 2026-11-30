@@ -133,6 +133,19 @@
         "camera": "Die eigenen Einstellungen der Kamera beibehalten",
         "fixed": "Qualität 3 mit 20 Bildern pro Sekunde (frühere Versionen)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 Stunden",
+        "four_hours": "4 Stunden",
+        "until_morning": "Bis morgen 6:00 Uhr"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 Stunden",
+        "four_hours": "4 Stunden"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "PIN-Sperre aufheben"
+      },
+      "calibrate_lock": {
+        "name": "Schloss kalibrieren"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Sirenenlautstärke"
+      },
+      "temperature_alert_lower": {
+        "name": "Temperaturwarnung unten"
+      },
+      "temperature_alert_upper": {
+        "name": "Temperaturwarnung oben"
+      },
+      "chime_volume": {
+        "name": "Gong-Lautstärke"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Mechanisch",
           "digital": "Digital"
+        }
+      },
+      "temperature_unit": {
+        "name": "Temperatureinheit",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Standort",
+        "state": {
+          "inside_garage": "In der Garage",
+          "front_door": "Haustür",
+          "back_door": "Hintertür",
+          "living_room": "Wohnzimmer",
+          "bedroom": "Schlafzimmer",
+          "basement": "Keller",
+          "other": "Sonstiges"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Stimme der Sprachabschreckung"
+      },
+      "pin_lockout_attempts": {
+        "name": "Falsche PIN-Versuche"
+      },
+      "pin_lockout_duration": {
+        "name": "Sperrzeit nach falscher PIN",
+        "state": {
+          "60": "1 Minute",
+          "120": "2 Minuten",
+          "180": "3 Minuten",
+          "240": "4 Minuten",
+          "300": "5 Minuten",
+          "600": "10 Minuten",
+          "900": "15 Minuten",
+          "1800": "30 Minuten"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Benachrichtigung: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Temperaturwarnung"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Statusleuchte"
+      },
+      "pin_lockout": {
+        "name": "Sperre nach falscher PIN"
+      },
+      "voice_deterrent": {
+        "name": "Sprachabschreckung"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "Dieser Konfigurationseintrag stammt von der früheren MyQ-Integration von Home Assistant und kann nicht verwendet werden. Lösche ihn und füge MyQ dann erneut hinzu."
+    },
+    "service_refused": {
+      "message": "MyQ hat die Anfrage abgelehnt: {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Benachrichtigungen abrufen",
-      "description": "Gibt die MyQ-Benachrichtigungsregeln des Geräts zurück und ob jede davon aktiviert ist. Erfordert Administratorrechte in Home Assistant.",
+      "description": "Gibt die MyQ-Benachrichtigungsregeln des Geräts zurück, ob jede aktiviert ist und wann die Pause der Kamera-Bewegungsbenachrichtigungen des Kontos endet. Erfordert Administratorrechte in Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Gerät",
@@ -943,21 +1024,21 @@
     },
     "snooze_alerts": {
       "name": "Benachrichtigungen pausieren",
-      "description": "Pausiert alle MyQ-Benachrichtigungen für das Konto des Geräts für eine bestimmte Anzahl von Minuten. Erfordert Administratorrechte in Home Assistant.",
+      "description": "Pausiert die Bewegungsbenachrichtigungen aller Kameras im Konto des Geräts, mit den Auswahlmöglichkeiten der MyQ-App: 2 Stunden, 4 Stunden oder bis morgen 6:00 Uhr. Für Inhaber und Mitinhaber. Erfordert Administratorrechte in Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Gerät",
           "description": "Aktuell registriertes MyQ-Gerät."
         },
-        "minutes": {
-          "name": "Minuten",
-          "description": "Dauer der Pause, 1 Minute bis 7 Tage."
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange die Pause dauert."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Benachrichtigungspause beenden",
-      "description": "Beendet eine aktive Pause der MyQ-Benachrichtigungen für das Konto des Geräts. Erfordert Administratorrechte in Home Assistant.",
+      "description": "Beendet die Pause der Kamera-Bewegungsbenachrichtigungen für das Konto des Geräts. Erfordert Administratorrechte in Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Gerät",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Gerät",
           "description": "Aktuell registriertes MyQ-Gerät."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Tastatur-Tore abrufen",
+      "description": "Gibt die Tore einer Video-Tastatur zurück: die Taste jedes Tors, seinen Namen und ob es mit einem Antrieb gekoppelt ist. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Tastatur-Tor umbenennen",
+      "description": "Benennt ein Tor einer Video-Tastatur um, das nicht mit einem Antrieb gekoppelt ist; ein gekoppeltes Tor trägt den Namen des Antriebs. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        },
+        "door_number": {
+          "name": "Tornummer",
+          "description": "Die Taste der Tastatur für das Tor, 1 bis 9."
+        },
+        "name": {
+          "name": "Name",
+          "description": "1 bis 24 Zeichen."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Smart Secure abrufen",
+      "description": "Gibt die Smart-Secure-Konfigurationen des Kontos zurück: ob jede eingeschaltet ist, ihre Kameras und Aktionen, ihre Pause und ihre Zeitpläne. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Smart Secure pausieren",
+      "description": "Pausiert eine Smart-Secure-Konfiguration für 2 oder 4 Stunden, wie die MyQ-App. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Aus „Smart Secure abrufen“."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange die Pause dauert."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Smart-Secure-Pause beenden",
+      "description": "Beendet die Pause einer Smart-Secure-Konfiguration. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Aus „Smart Secure abrufen“."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Smart-Secure-Zeitplan speichern",
+      "description": "Fügt einer Smart-Secure-Konfiguration einen Zeitplan hinzu oder ändert einen. Ein Ende vor dem Beginn reicht in den nächsten Tag; 00:00:00 bis 23:59:59 ist der ganze Tag. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Aus „Smart Secure abrufen“."
+        },
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "Weglassen, um einen Zeitplan hinzuzufügen."
+        },
+        "label": {
+          "name": "Bezeichnung",
+          "description": "1 bis 64 Zeichen."
+        },
+        "days": {
+          "name": "Tage",
+          "description": "Wochentage in der Zeitzone der vorhandenen Konfiguration."
+        },
+        "start_time": {
+          "name": "Startzeit",
+          "description": "Ortszeit, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Endzeit",
+          "description": "Ortszeit, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Aktiviert",
+          "description": "Ob der Zeitplan eingeschaltet ist."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Smart-Secure-Zeitplan löschen",
+      "description": "Löscht einen Zeitplan aus einer Smart-Secure-Konfiguration. Wird der letzte Zeitplan gelöscht, schaltet sich Smart Secure aus, wie die MyQ-App warnt. Nur für den Kontoinhaber. Erfordert Administratorrechte in Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Gerät",
+          "description": "Aktuell registriertes MyQ-Gerät."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Aus „Smart Secure abrufen“."
+        },
+        "schedule_id": {
+          "name": "Zeitplan-ID",
+          "description": "Vorhandene Zeitplan-ID; beim Hinzufügen eines Zeitplans weglassen."
         }
       }
     }

@@ -2,9 +2,10 @@
 
 from typing import Any
 
-from homeassistant.components.update import UpdateEntity
+from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.const import EntityCategory
 
+from .api.errors import MyQError
 from .api.models import Device, nested
 from .entity import MyQEntity, discover_entities
 
@@ -88,3 +89,28 @@ class MyQFirmware(MyQEntity, UpdateEntity):
     @property
     def in_progress(self) -> bool | None:
         return self._read()[2]
+
+    @property
+    def supported_features(self) -> UpdateEntityFeature:
+        # A camera with firmware waiting has release notes (hw/firmwareInfo).
+        installed, latest, _ = self._read()
+        device = self.device
+        if device is not None and device.is_camera and latest and latest != installed:
+            return UpdateEntityFeature.RELEASE_NOTES
+        return UpdateEntityFeature(0)
+
+    @property
+    def release_url(self) -> str | None:
+        return getattr(self, "_release_url", None)
+
+    async def async_release_notes(self) -> str | None:
+        """Read when the update dialog opens, as the app reads its release-notes screen."""
+        device = self.device
+        if device is None or not device.is_camera:
+            return None
+        try:
+            info = await self.coordinator.video.firmware_info(device)
+        except MyQError:
+            return None
+        self._release_url = info.get("url")
+        return info.get("notes")

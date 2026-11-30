@@ -1,4 +1,8 @@
-"""Errors carry fixed messages, never server bodies, URLs, or credentials."""
+"""Errors carry fixed messages, never server bodies, URLs, or credentials.
+
+The one exception is a refusal's own short description (ServiceRefused), which the
+app shows as MyQ wrote it; it is cleaned and bounded first.
+"""
 
 
 class MyQError(Exception):
@@ -71,6 +75,26 @@ class BrowserVerificationRequired(UnsupportedAuthStep):
 
 class ProtocolError(MyQError):
     """Response differs from the observed protocol."""
+
+
+class ServiceRefused(ProtocolError):
+    """A MyQ service answered 4xx (other than 401, 403 and 429).
+
+    The app shows the answer's ``description`` with its sub-code, the ``code`` after
+    its first four characters (400.302 shows 302) (pt0/k). Only those two are kept.
+    """
+
+    def __init__(self, status: int, description: str | None = None, code: str | None = None):
+        self.status = status
+        self.description = description
+        self.code = code
+        if description:
+            message = description
+            if code and code not in description:
+                message += f" ({code})"
+        else:
+            message = f"Unexpected MyQ HTTP status {status}"
+        super().__init__(message)
 
 
 class AppCheckError(ProtocolError):

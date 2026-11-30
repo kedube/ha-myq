@@ -11,6 +11,8 @@ LOCKS = "https://devices-locks.myq-cloud.com"
 PARTNER_DEVICES = "https://myq-partner-devices.myq-cloud.com"
 GATEWAYS = "https://gateways.myq-cloud.com"
 CREDENTIALS = "https://residential-credentials.myq-cloud.com"
+CAMERAS = "https://devices-camera.myq-cloud.com"
+VKP = "https://account-devices-vkp.myq-cloud.com"
 CLIENT_ID = "ANDROID_CGI_MYQ"
 SCOPE = "MyQ_Residential offline_access"
 REDIRECT_URI = "com.myqops://android"
@@ -68,6 +70,8 @@ NATIVE_API_BASES = frozenset(
         PARTNER_DEVICES,
         GATEWAYS,
         CREDENTIALS,
+        CAMERAS,
+        VKP,
     }
 )
 TIMEOUT = 30

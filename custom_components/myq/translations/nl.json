@@ -133,6 +133,19 @@
         "camera": "De eigen instellingen van de camera houden",
         "fixed": "Kwaliteit 3 met 20 beelden per seconde (eerdere versies)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 uur",
+        "four_hours": "4 uur",
+        "until_morning": "Tot morgen 6:00"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 uur",
+        "four_hours": "4 uur"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "PIN-blokkering opheffen"
+      },
+      "calibrate_lock": {
+        "name": "Slot kalibreren"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Sirenevolume"
+      },
+      "temperature_alert_lower": {
+        "name": "Temperatuurwaarschuwing laag"
+      },
+      "temperature_alert_upper": {
+        "name": "Temperatuurwaarschuwing hoog"
+      },
+      "chime_volume": {
+        "name": "Gongvolume"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Mechanisch",
           "digital": "Digitaal"
+        }
+      },
+      "temperature_unit": {
+        "name": "Temperatuureenheid",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Locatie",
+        "state": {
+          "inside_garage": "In de garage",
+          "front_door": "Voordeur",
+          "back_door": "Achterdeur",
+          "living_room": "Woonkamer",
+          "bedroom": "Slaapkamer",
+          "basement": "Kelder",
+          "other": "Overig"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Stem van stemafschrikking"
+      },
+      "pin_lockout_attempts": {
+        "name": "Pogingen met verkeerde pincode"
+      },
+      "pin_lockout_duration": {
+        "name": "Blokkeertijd na verkeerde pincode",
+        "state": {
+          "60": "1 minuut",
+          "120": "2 minuten",
+          "180": "3 minuten",
+          "240": "4 minuten",
+          "300": "5 minuten",
+          "600": "10 minuten",
+          "900": "15 minuten",
+          "1800": "30 minuten"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Melding: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Temperatuurwaarschuwing"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Statuslampje"
+      },
+      "pin_lockout": {
+        "name": "Blokkering na verkeerde pincode"
+      },
+      "voice_deterrent": {
+        "name": "Stemafschrikking"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "Dit configuratie-item is gemaakt door de vroegere MyQ-integratie van Home Assistant en kan niet worden gebruikt. Verwijder het en voeg MyQ daarna opnieuw toe."
+    },
+    "service_refused": {
+      "message": "MyQ heeft het verzoek geweigerd: {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Meldingen ophalen",
-      "description": "Geeft de MyQ-notificatieregels van het apparaat terug en of elke regel is ingeschakeld. Vereist een Home Assistant-beheerder.",
+      "description": "Geeft de MyQ-meldingsregels van het apparaat terug, of elke regel is ingeschakeld en wanneer de pauze van de bewegingsmeldingen van de camera's in het account eindigt. Vereist een Home Assistant-beheerder.",
       "fields": {
         "device_id": {
           "name": "Apparaat",
@@ -942,22 +1023,22 @@
       }
     },
     "snooze_alerts": {
-      "name": "Meldingen sluimeren",
-      "description": "Laat alle MyQ-notificaties voor het account van het apparaat een aantal minuten sluimeren. Vereist een Home Assistant-beheerder.",
+      "name": "Meldingen pauzeren",
+      "description": "Pauzeert de bewegingsmeldingen van alle camera's in het account van het apparaat, met de keuzes van de MyQ-app: 2 uur, 4 uur of tot morgen 6:00. Eigenaren en mede-eigenaren. Vereist een Home Assistant-beheerder.",
       "fields": {
         "device_id": {
           "name": "Apparaat",
           "description": "Momenteel geregistreerd MyQ-apparaat."
         },
-        "minutes": {
-          "name": "Minuten",
-          "description": "Sluimerduur, 1 minuut tot 7 dagen."
+        "duration": {
+          "name": "Duur",
+          "description": "Hoe lang de pauze duurt."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Sluimeren van meldingen annuleren",
-      "description": "Beëindigt het actieve sluimeren van MyQ-notificaties voor het account van het apparaat. Vereist een Home Assistant-beheerder.",
+      "description": "Beëindigt de pauze van de bewegingsmeldingen van de camera's in het account van het apparaat. Vereist een Home Assistant-beheerder.",
       "fields": {
         "device_id": {
           "name": "Apparaat",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Apparaat",
           "description": "Momenteel geregistreerd MyQ-apparaat."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Deuren van keypad ophalen",
+      "description": "Geeft de deuren van een videokeypad terug: de knop van elke deur, de naam en of deze aan een opener is gekoppeld. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Deur van keypad hernoemen",
+      "description": "Hernoemt een deur van een videokeypad die niet aan een opener is gekoppeld; een gekoppelde deur krijgt de naam van de opener. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        },
+        "door_number": {
+          "name": "Deurnummer",
+          "description": "De knop van het keypad voor de deur, 1 tot 9."
+        },
+        "name": {
+          "name": "Naam",
+          "description": "1 tot 24 tekens."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Smart Secure ophalen",
+      "description": "Geeft de Smart Secure-configuraties van het account terug: of elke configuratie aan staat, de camera's en acties, de pauze en de schema's. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Smart Secure pauzeren",
+      "description": "Pauzeert een Smart Secure-configuratie 2 of 4 uur, zoals de MyQ-app. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        },
+        "configuration_id": {
+          "name": "Configuratie-ID",
+          "description": "Uit Smart Secure ophalen."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Hoe lang de pauze duurt."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Smart Secure-pauze beëindigen",
+      "description": "Beëindigt de pauze van een Smart Secure-configuratie. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        },
+        "configuration_id": {
+          "name": "Configuratie-ID",
+          "description": "Uit Smart Secure ophalen."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Smart Secure-schema opslaan",
+      "description": "Voegt een schema toe aan een Smart Secure-configuratie of wijzigt er een. Een einde vóór het begin loopt door tot de volgende dag; 00:00:00 tot 23:59:59 is de hele dag. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        },
+        "configuration_id": {
+          "name": "Configuratie-ID",
+          "description": "Uit Smart Secure ophalen."
+        },
+        "schedule_id": {
+          "name": "Schema-ID",
+          "description": "Weglaten om een schema toe te voegen."
+        },
+        "label": {
+          "name": "Label",
+          "description": "1 tot 64 tekens."
+        },
+        "days": {
+          "name": "Dagen",
+          "description": "Dagen van de week in de tijdzone van de bestaande configuratie."
+        },
+        "start_time": {
+          "name": "Starttijd",
+          "description": "Lokale tijd, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Eindtijd",
+          "description": "Lokale tijd, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Ingeschakeld",
+          "description": "Of het schema aan staat."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Smart Secure-schema verwijderen",
+      "description": "Verwijdert een schema uit een Smart Secure-configuratie. Als het laatste schema wordt verwijderd, gaat Smart Secure uit, zoals de MyQ-app waarschuwt. Alleen de accounteigenaar. Vereist een Home Assistant-beheerder.",
+      "fields": {
+        "device_id": {
+          "name": "Apparaat",
+          "description": "Momenteel geregistreerd MyQ-apparaat."
+        },
+        "configuration_id": {
+          "name": "Configuratie-ID",
+          "description": "Uit Smart Secure ophalen."
+        },
+        "schedule_id": {
+          "name": "Schema-ID",
+          "description": "Bestaand schema-ID; weglaten bij het toevoegen van een schema."
         }
       }
     }

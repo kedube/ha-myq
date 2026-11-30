@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 from .api.associations import wifi_gdo_pairs
+from .api.client import list_version
 from .api.tend_audio import speaker_summary
 from .api.tend_quality import video_capabilities
 from .api.video import override_modes, power_summary
@@ -84,6 +85,10 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "account_access_error": coordinator.data.account_access_error,
         # Account feature flags that change how live video starts (None: not read yet).
         "live_video_flags": getattr(getattr(coordinator, "video", None), "live_flags", None),
+        # The device list's version, chosen by the account's flags.
+        "device_list_version": list_version(
+            getattr(getattr(coordinator, "client", None), "flags", frozenset())
+        ),
         # The idle Tend connection uses the same login as live video.
         "camera_status_connected": getattr(monitor, "connected", None),
         "camera_status_error": getattr(monitor, "last_error", None),
@@ -117,6 +122,11 @@ async def async_get_config_entry_diagnostics(hass, entry):
                 "history_error": coordinator.data.history_errors.get(device.account_id),
                 "alert_rules": len(coordinator.data.alerts.get(device.key, ())),
                 "alert_error": coordinator.data.alert_errors.get(device.account_id),
+                # Camera location, voice list or the account's Smart Secure read.
+                "option_error": (options := getattr(coordinator.data, "option_errors", {})).get(
+                    device.key
+                )
+                or options.get(device.account_id),
                 "account_role": (
                     access.role
                     if (access := coordinator.data.account_access.get(device.account_id))

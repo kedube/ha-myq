@@ -27,9 +27,11 @@ from .api.account_access import AccountAccess
 from .api.alerts import AlertRule, Alerts
 from .api.associations import camera_opener, linked_camera, wifi_gdo_pairs
 from .api.camera_commands import CameraCommands
-from .api.camera_settings import CameraSettings
+from .api.camera_settings import CameraSettings, Voices
+from .api.camera_settings import supported as camera_supports
 from .api.client import Client
 from .api.climate import Thermostats
+from .api.device_options import DeviceOptions, has_location
 from .api.errors import (
     AccessDenied,
     AuthenticationError,
@@ -45,6 +47,7 @@ from .api.locks import is_lock, lock_state
 from .api.management import Accessory, Management
 from .api.models import Device
 from .api.recordings import Recordings
+from .api.smart_secure import SmartSecure, SmartSecureApi
 from .api.status import CameraStatusMonitor
 from .api.tend import _alias
 from .api.tend_legacy import TendConnection
@@ -82,6 +85,9 @@ TRACK_SECONDS = {"virtualgaragedooropener": 90, "gate": 120, "commercialdooropen
 ACCESS_TTL = 1800  # Roles gate entity availability only; every write re-reads them.
 ACCESSORY_TTL = 300  # Only while an accessory battery sensor is enabled (off by default).
 ALERTS_TTL = 1800
+# Camera locations and Smart Secure: read on their screens in the app; HA re-reads them
+# at this interval, and straight after its own changes to them.
+OPTIONS_TTL = 1800
 CAMERA_TTL = 900  # Status pushes re-read a camera when it reports a change.
 # When a re-read fails, the last details are kept this long after the last good read.
 CAMERA_STALE_SECONDS = 2 * CAMERA_TTL
@@ -151,6 +157,13 @@ class Snapshot:
     history_clips: dict[str, str] = field(default_factory=dict, repr=False)
     alerts: dict[str, tuple[AlertRule, ...]] = field(default_factory=dict, repr=False)
     alert_errors: dict[str, str] = field(default_factory=dict)
+    # Device key -> a standalone camera's location (None: not set).
+    camera_locations: dict[str, str | None] = field(default_factory=dict, repr=False)
+    # Account ID -> its Smart Secure configurations.
+    smart_secure: dict[str, tuple[SmartSecure, ...]] = field(default_factory=dict, repr=False)
+    # Device key -> the voices its voice deterrent offers.
+    voices: dict[str, Voices] = field(default_factory=dict, repr=False)
+    option_errors: dict[str, str] = field(default_factory=dict)
 
 
 class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
@@ -173,7 +186,12 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self.client = client
         self.video = Video(client)
         self.camera_settings = CameraSettings(self.video)
-        self.thermostats = Thermostats(client)
+        self.thermostats = Thermostats(
+            client,
+            lambda account_id: self.management.require_access(
+                account_id, "devices", "Manage", owner=True
+            ),
+        )
         self.management = Management(client, self.video, entry.unique_id)
         self.garage = GarageSettings(
             client,
@@ -182,6 +200,11 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             ),
         )
         self.recordings = Recordings(client)
+        self.options = DeviceOptions(self.management)
+        self.smart_secure = SmartSecureApi(self.management)
+        self._location_cache: dict[str, tuple[float, str | None]] = {}
+        self._smart_secure_cache: dict[str, tuple[float, tuple[SmartSecure, ...]]] = {}
+        self._voices_cache: dict[str, tuple[float, Voices]] = {}
         self.history = History(client)
         self.alerts = Alerts(client)
         self._history_devices: set[str] = set()
@@ -317,6 +340,9 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def _full_update(self) -> Snapshot:
         reuse = time.monotonic() - self._accounts_read_at < ACCOUNTS_TTL
+        # The flags choose the device list's version (read at most hourly; a failed
+        # read keeps the flags read before).
+        await self.video.account_features()
         try:
             devices = await self._cloud(self.client.discover(reuse_accounts=reuse))
         except Exception:
@@ -378,6 +404,7 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         await self._read_accessories(snapshot)
         await self._read_history(snapshot)
         await self._read_alerts(snapshot)
+        await self._read_options(snapshot)
         self._update_status_aliases(snapshot)
         self._prune_devices(snapshot)
         return snapshot
@@ -572,6 +599,122 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
                 if found:
                     snapshot.alerts[device.key] = found
 
+    async def _read_options(self, snapshot: Snapshot) -> None:
+        """Owner settings read on their own app screens: camera locations, Smart Secure
+        and voice deterrent voices."""
+        now = time.monotonic()
+        owners = {
+            account_id
+            for account_id, access in snapshot.account_access.items()
+            if access is not None and access.owner
+        }
+        cameras = [
+            device
+            for device in snapshot.devices.values()
+            if device.account_id in owners and device.online and has_location(device)
+        ]
+        accounts = sorted(
+            {device.account_id for device in snapshot.devices.values() if device.is_camera} & owners
+        )
+        for key in self._location_cache.keys() - {device.key for device in cameras}:
+            self._location_cache.pop(key, None)
+        for account_id in self._smart_secure_cache.keys() - set(accounts):
+            self._smart_secure_cache.pop(account_id, None)
+        limited = False
+        for device in cameras:
+            cached = self._location_cache.get(device.key)
+            if cached is not None and now - cached[0] < OPTIONS_TTL:
+                snapshot.camera_locations[device.key] = cached[1]
+                continue
+            if limited:
+                snapshot.option_errors[device.key] = "RateLimited"
+                continue
+            try:
+                location = await self.options.camera_location(device)
+            except AuthenticationError as err:
+                raise self._auth_failed(err) from err
+            except RateLimited:
+                limited = True
+                snapshot.option_errors[device.key] = "RateLimited"
+                continue
+            except MyQError as err:
+                snapshot.option_errors[device.key] = type(err).__name__
+                continue
+            self._location_cache[device.key] = now, location
+            snapshot.camera_locations[device.key] = location
+        for account_id in accounts:
+            cached_secure = self._smart_secure_cache.get(account_id)
+            if cached_secure is not None and now - cached_secure[0] < OPTIONS_TTL:
+                snapshot.smart_secure[account_id] = cached_secure[1]
+                continue
+            if limited:
+                snapshot.option_errors[account_id] = "RateLimited"
+                continue
+            try:
+                configurations = await self.smart_secure.configurations(account_id)
+            except AuthenticationError as err:
+                raise self._auth_failed(err) from err
+            except RateLimited:
+                limited = True
+                snapshot.option_errors[account_id] = "RateLimited"
+                continue
+            except MyQError as err:
+                snapshot.option_errors[account_id] = type(err).__name__
+                continue
+            self._smart_secure_cache[account_id] = now, configurations
+            snapshot.smart_secure[account_id] = configurations
+        speakers = [
+            device
+            for device in snapshot.devices.values()
+            if device.account_id in owners
+            and device.online
+            and camera_supports(snapshot.cameras.get(device.key, {}), "voice_deterrent")
+        ]
+        for key in self._voices_cache.keys() - {device.key for device in speakers}:
+            self._voices_cache.pop(key, None)
+        for device in speakers:
+            cached_voices = self._voices_cache.get(device.key)
+            if cached_voices is not None and now - cached_voices[0] < OPTIONS_TTL:
+                snapshot.voices[device.key] = cached_voices[1]
+                continue
+            if limited:
+                snapshot.option_errors[device.key] = "RateLimited"
+                continue
+            try:
+                voices = await self.camera_settings.voices(device)
+            except AuthenticationError as err:
+                raise self._auth_failed(err) from err
+            except RateLimited:
+                limited = True
+                snapshot.option_errors[device.key] = "RateLimited"
+                continue
+            except MyQError as err:
+                snapshot.option_errors[device.key] = type(err).__name__
+                continue
+            self._voices_cache[device.key] = now, voices
+            snapshot.voices[device.key] = voices
+
+    async def async_set_camera_location(self, device: Device, location: str) -> None:
+        async def operation() -> None:
+            try:
+                await self.options.set_camera_location(device, location)
+            finally:
+                # Before execute() refreshes, so the refresh reads it again.
+                self._location_cache.pop(device.key, None)
+
+        await self.execute(operation())
+
+    async def async_smart_secure(self, account_id: str, change: Awaitable[Any]) -> Any:
+        """Run a Smart Secure change; the refresh after it reads the account again."""
+
+        async def operation() -> Any:
+            try:
+                return await change
+            finally:
+                self._smart_secure_cache.pop(account_id, None)
+
+        return await self.execute(operation())
+
     @callback
     def merge_gateway_devices(self) -> None:
         """Group built-in gateways before discovery listeners add their entities."""
@@ -611,12 +754,17 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def async_set_alert(self, device: Device, rule_id: str, enabled: bool) -> None:
         await self.management.require_access(device.account_id, "alerts", "Manage")
-        rule = await self.alerts.rule(device, rule_id)
-        await self.alerts.set_enabled(device, rule, enabled)
+        rules = await self.alerts.rules(device.account_id)
+        rule = next((r for r in rules if r.id == rule_id and r.serial == device.serial), None)
+        if rule is None:
+            raise CommandRejected("Alert rule is no longer associated with this device")
+        # A linked rule changes together with its partner, on another device.
+        changed = await self.alerts.set_enabled(device, rule, enabled, rules)
         self._alerts_cache.pop(device.account_id, None)
 
         async def confirmed() -> bool:
-            return (await self.alerts.rule(device, rule_id)).enabled is enabled
+            current = {r.id: r.enabled for r in await self.alerts.rules(device.account_id)}
+            return all(current.get(identifier) is enabled for identifier in changed)
 
         await self.management._confirm(confirmed)
         # A poll during the confirmation may have cached the rules from before it.

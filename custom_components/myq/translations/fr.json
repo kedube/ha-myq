@@ -133,6 +133,19 @@
         "camera": "Garder les réglages propres de la caméra",
         "fixed": "Qualité 3 à 20 images par seconde (versions précédentes)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 heures",
+        "four_hours": "4 heures",
+        "until_morning": "Jusqu'à demain 6 h 00"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 heures",
+        "four_hours": "4 heures"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "Lever le blocage du PIN"
+      },
+      "calibrate_lock": {
+        "name": "Calibrer la serrure"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Volume de la sirène"
+      },
+      "temperature_alert_lower": {
+        "name": "Alerte de température basse"
+      },
+      "temperature_alert_upper": {
+        "name": "Alerte de température haute"
+      },
+      "chime_volume": {
+        "name": "Volume du carillon"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Mécanique",
           "digital": "Numérique"
+        }
+      },
+      "temperature_unit": {
+        "name": "Unité de température",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Emplacement",
+        "state": {
+          "inside_garage": "Dans le garage",
+          "front_door": "Porte d'entrée",
+          "back_door": "Porte arrière",
+          "living_room": "Salon",
+          "bedroom": "Chambre",
+          "basement": "Sous-sol",
+          "other": "Autre"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Voix de la dissuasion vocale"
+      },
+      "pin_lockout_attempts": {
+        "name": "Tentatives de code erroné"
+      },
+      "pin_lockout_duration": {
+        "name": "Durée de blocage après code erroné",
+        "state": {
+          "60": "1 minute",
+          "120": "2 minutes",
+          "180": "3 minutes",
+          "240": "4 minutes",
+          "300": "5 minutes",
+          "600": "10 minutes",
+          "900": "15 minutes",
+          "1800": "30 minutes"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Alerte : {rule}"
+      },
+      "temperature_alert": {
+        "name": "Alerte de température"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Voyant d'état"
+      },
+      "pin_lockout": {
+        "name": "Blocage après code erroné"
+      },
+      "voice_deterrent": {
+        "name": "Dissuasion vocale"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "Cette entrée de configuration a été créée par l'ancienne intégration MyQ de Home Assistant et ne peut pas être utilisée. Supprimez-la, puis ajoutez à nouveau MyQ."
+    },
+    "service_refused": {
+      "message": "MyQ a refusé la requête : {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Obtenir les alertes",
-      "description": "Renvoie les règles de notification MyQ de l'appareil et indique si chacune est activée. Nécessite un administrateur de Home Assistant.",
+      "description": "Renvoie les règles de notification MyQ de l'appareil, si chacune est activée et quand se termine la mise en veille des notifications de mouvement des caméras du compte. Nécessite un administrateur Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Appareil",
@@ -942,22 +1023,22 @@
       }
     },
     "snooze_alerts": {
-      "name": "Suspendre les alertes",
-      "description": "Suspend toutes les notifications MyQ du compte de l'appareil pendant un nombre de minutes donné. Nécessite un administrateur de Home Assistant.",
+      "name": "Mettre les alertes en veille",
+      "description": "Met en veille les notifications de mouvement de toutes les caméras du compte de l'appareil, avec les choix de l'application MyQ : 2 heures, 4 heures ou jusqu'à demain 6 h 00. Propriétaires et copropriétaires. Nécessite un administrateur Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Appareil",
           "description": "Appareil MyQ actuellement enregistré."
         },
-        "minutes": {
-          "name": "Minutes",
-          "description": "Durée de la suspension, de 1 minute à 7 jours."
+        "duration": {
+          "name": "Durée",
+          "description": "Durée de la mise en veille."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Annuler la suspension des alertes",
-      "description": "Met fin à une suspension active des notifications MyQ pour le compte de l'appareil. Nécessite un administrateur de Home Assistant.",
+      "description": "Met fin à la mise en veille des notifications de mouvement des caméras du compte de l'appareil. Nécessite un administrateur Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Appareil",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Appareil",
           "description": "Appareil MyQ actuellement enregistré."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Obtenir les portes du clavier",
+      "description": "Renvoie les portes d'un clavier vidéo : le bouton de chacune, son nom et si elle est associée à un ouvre-porte. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Renommer une porte du clavier",
+      "description": "Renomme une porte d'un clavier vidéo qui n'est pas associée à un ouvre-porte ; une porte associée prend le nom de l'ouvre-porte. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        },
+        "door_number": {
+          "name": "Numéro de porte",
+          "description": "Le bouton du clavier de la porte, de 1 à 9."
+        },
+        "name": {
+          "name": "Nom",
+          "description": "1 à 24 caractères."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Obtenir Smart Secure",
+      "description": "Renvoie les configurations Smart Secure du compte : si chacune est activée, ses caméras et actions, sa mise en veille et ses planifications. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Mettre Smart Secure en veille",
+      "description": "Met en veille une configuration Smart Secure pendant 2 ou 4 heures, comme l'application MyQ. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        },
+        "configuration_id": {
+          "name": "ID de configuration",
+          "description": "Fourni par Obtenir Smart Secure."
+        },
+        "duration": {
+          "name": "Durée",
+          "description": "Durée de la mise en veille."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Terminer la mise en veille de Smart Secure",
+      "description": "Met fin à la mise en veille d'une configuration Smart Secure. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        },
+        "configuration_id": {
+          "name": "ID de configuration",
+          "description": "Fourni par Obtenir Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Enregistrer une planification Smart Secure",
+      "description": "Ajoute une planification à une configuration Smart Secure ou en modifie une. Une fin avant le début se poursuit le lendemain ; de 00:00:00 à 23:59:59 couvre toute la journée. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        },
+        "configuration_id": {
+          "name": "ID de configuration",
+          "description": "Fourni par Obtenir Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID de planification",
+          "description": "À omettre pour ajouter une planification."
+        },
+        "label": {
+          "name": "Libellé",
+          "description": "1 à 64 caractères."
+        },
+        "days": {
+          "name": "Jours",
+          "description": "Jours de la semaine, dans le fuseau horaire de la configuration existante."
+        },
+        "start_time": {
+          "name": "Heure de début",
+          "description": "Heure locale, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Heure de fin",
+          "description": "Heure locale, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Activé",
+          "description": "Si la planification est active."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Supprimer une planification Smart Secure",
+      "description": "Supprime une planification d'une configuration Smart Secure. Supprimer sa dernière planification désactive Smart Secure, comme l'application MyQ en avertit. Propriétaire du compte uniquement. Nécessite un administrateur Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Appareil",
+          "description": "Appareil MyQ actuellement enregistré."
+        },
+        "configuration_id": {
+          "name": "ID de configuration",
+          "description": "Fourni par Obtenir Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID de planification",
+          "description": "ID d'une planification existante ; à omettre lors de l'ajout d'une planification."
         }
       }
     }

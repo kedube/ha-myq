@@ -133,6 +133,19 @@
         "camera": "Mantenere le impostazioni della telecamera",
         "fixed": "Qualità 3 a 20 fotogrammi al secondo (versioni precedenti)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 ore",
+        "four_hours": "4 ore",
+        "until_morning": "Fino alle 6:00 di domani"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 ore",
+        "four_hours": "4 ore"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "Rimuovi il blocco PIN"
+      },
+      "calibrate_lock": {
+        "name": "Calibra serratura"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Volume della sirena"
+      },
+      "temperature_alert_lower": {
+        "name": "Avviso di temperatura minima"
+      },
+      "temperature_alert_upper": {
+        "name": "Avviso di temperatura massima"
+      },
+      "chime_volume": {
+        "name": "Volume del campanello"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Meccanica",
           "digital": "Digitale"
+        }
+      },
+      "temperature_unit": {
+        "name": "Unità di temperatura",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Posizione",
+        "state": {
+          "inside_garage": "In garage",
+          "front_door": "Porta d'ingresso",
+          "back_door": "Porta sul retro",
+          "living_room": "Soggiorno",
+          "bedroom": "Camera da letto",
+          "basement": "Seminterrato",
+          "other": "Altro"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Voce del deterrente vocale"
+      },
+      "pin_lockout_attempts": {
+        "name": "Tentativi con PIN errato"
+      },
+      "pin_lockout_duration": {
+        "name": "Durata del blocco per PIN errato",
+        "state": {
+          "60": "1 minuto",
+          "120": "2 minuti",
+          "180": "3 minuti",
+          "240": "4 minuti",
+          "300": "5 minuti",
+          "600": "10 minuti",
+          "900": "15 minuti",
+          "1800": "30 minuti"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Avviso: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Avviso di temperatura"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Spia di stato"
+      },
+      "pin_lockout": {
+        "name": "Blocco per PIN errato"
+      },
+      "voice_deterrent": {
+        "name": "Deterrente vocale"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "Questa voce di configurazione è stata creata dalla precedente integrazione MyQ di Home Assistant e non può essere usata. Eliminala, quindi aggiungi di nuovo MyQ."
+    },
+    "service_refused": {
+      "message": "MyQ ha rifiutato la richiesta: {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Ottieni avvisi",
-      "description": "Restituisce le regole di notifica MyQ del dispositivo e indica se ciascuna è abilitata. Richiede un amministratore di Home Assistant.",
+      "description": "Restituisce le regole di notifica MyQ del dispositivo, se ciascuna è abilitata e quando termina la sospensione delle notifiche di movimento delle telecamere dell'account. Richiede un amministratore di Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Dispositivo",
@@ -943,21 +1024,21 @@
     },
     "snooze_alerts": {
       "name": "Sospendi avvisi",
-      "description": "Sospende tutte le notifiche MyQ dell'account del dispositivo per un certo numero di minuti. Richiede un amministratore di Home Assistant.",
+      "description": "Sospende le notifiche di movimento di tutte le telecamere dell'account del dispositivo, con le scelte dell'app MyQ: 2 ore, 4 ore o fino alle 6:00 di domani. Proprietari e comproprietari. Richiede un amministratore di Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Dispositivo",
           "description": "Dispositivo MyQ attualmente registrato."
         },
-        "minutes": {
-          "name": "Minuti",
-          "description": "Durata della sospensione, da 1 minuto a 7 giorni."
+        "duration": {
+          "name": "Durata",
+          "description": "Quanto dura la sospensione."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Annulla sospensione avvisi",
-      "description": "Termina una sospensione attiva delle notifiche MyQ per l'account del dispositivo. Richiede un amministratore di Home Assistant.",
+      "description": "Termina la sospensione delle notifiche di movimento delle telecamere dell'account del dispositivo. Richiede un amministratore di Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Dispositivo",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Dispositivo",
           "description": "Dispositivo MyQ attualmente registrato."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Ottieni porte del tastierino",
+      "description": "Restituisce le porte di un tastierino video: il pulsante di ciascuna, il nome e se è associata a un apriporta. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Rinomina porta del tastierino",
+      "description": "Rinomina una porta di un tastierino video non associata a un apriporta; una porta associata prende il nome dell'apriporta. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        },
+        "door_number": {
+          "name": "Numero della porta",
+          "description": "Il pulsante del tastierino della porta, da 1 a 9."
+        },
+        "name": {
+          "name": "Nome",
+          "description": "Da 1 a 24 caratteri."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Ottieni Smart Secure",
+      "description": "Restituisce le configurazioni Smart Secure dell'account: se ciascuna è attiva, le telecamere e le azioni, la sospensione e le pianificazioni. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Sospendi Smart Secure",
+      "description": "Sospende una configurazione Smart Secure per 2 o 4 ore, come l'app MyQ. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        },
+        "configuration_id": {
+          "name": "ID configurazione",
+          "description": "Da Ottieni Smart Secure."
+        },
+        "duration": {
+          "name": "Durata",
+          "description": "Quanto dura la sospensione."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Termina la sospensione di Smart Secure",
+      "description": "Termina la sospensione di una configurazione Smart Secure. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        },
+        "configuration_id": {
+          "name": "ID configurazione",
+          "description": "Da Ottieni Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Salva pianificazione Smart Secure",
+      "description": "Aggiunge una pianificazione a una configurazione Smart Secure o ne modifica una. Una fine precedente all'inizio prosegue nel giorno successivo; dalle 00:00:00 alle 23:59:59 è tutto il giorno. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        },
+        "configuration_id": {
+          "name": "ID configurazione",
+          "description": "Da Ottieni Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID pianificazione",
+          "description": "Ometti per aggiungere una pianificazione."
+        },
+        "label": {
+          "name": "Etichetta",
+          "description": "Da 1 a 64 caratteri."
+        },
+        "days": {
+          "name": "Giorni",
+          "description": "Giorni della settimana nel fuso orario della configurazione esistente."
+        },
+        "start_time": {
+          "name": "Ora di inizio",
+          "description": "Ora locale, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Ora di fine",
+          "description": "Ora locale, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Abilitato",
+          "description": "Se la pianificazione è attiva."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Elimina pianificazione Smart Secure",
+      "description": "Elimina una pianificazione da una configurazione Smart Secure. Eliminare l'ultima pianificazione disattiva Smart Secure, come avverte l'app MyQ. Solo il proprietario dell'account. Richiede un amministratore di Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "Dispositivo MyQ attualmente registrato."
+        },
+        "configuration_id": {
+          "name": "ID configurazione",
+          "description": "Da Ottieni Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID pianificazione",
+          "description": "ID di una pianificazione esistente; omettilo quando aggiungi una pianificazione."
         }
       }
     }

@@ -336,6 +336,8 @@ class Video:
             try:
                 self._features = await self.client.features()
                 self._features_due = time.monotonic() + FEATURES_MAX_AGE
+                # The device list's version follows some of them (client.list_version).
+                self.client.flags = self._features
             except MyQError as error:
                 # Flags read earlier stay in use; a failed read never stops live video.
                 _LOGGER.debug("MyQ feature flags could not be read: %s", type(error).__name__)
@@ -378,6 +380,36 @@ class Video:
                 elif not isinstance(value, dict):
                     raise ProtocolError("Invalid MyQ camera settings or capabilities")
         return data
+
+    async def firmware_info(self, device: Device) -> dict[str, Any]:
+        """The camera's available firmware (hw/firmwareInfo), as the app's release-notes
+        screen reads it: version, importance, notes and their address. No wake-up first.
+        """
+        response = await self.client.request(
+            "GET",
+            VIDEO,
+            self._path(device) + "/hw/firmwareInfo",
+            headers={"AntiCSRF": "AntiCSRF"},
+        )
+        data = response.json()
+        available = data.get("upgradeAvailable") if isinstance(data, dict) else None
+        if not isinstance(available, dict):
+            return {}
+
+        def text(key: str, limit: int) -> str | None:
+            value = available.get(key)
+            return value.strip()[:limit] if isinstance(value, str) and value.strip() else None
+
+        url = text("releaseNotesUrl", 512)
+        return {
+            "version": text("version", 64),
+            # c31/c: N, I and C; anything else reads as normal.
+            "importance": {"I": "important", "C": "critical"}.get(level, "normal")
+            if isinstance(level := available.get("importanceLevel"), str)
+            else "normal",
+            "notes": text("releaseNotesPlainText", 8000),
+            "url": url if url and re.fullmatch(r"https://[^\s]+", url) else None,
+        }
 
     async def _post_wakeup(self, device: Device) -> None:
         await self.client.request(

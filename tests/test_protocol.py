@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 import pytest
 
 from custom_components.myq.api.client import Client
-from custom_components.myq.api.const import ACCOUNTS, ACTIONS
+from custom_components.myq.api.const import ACCOUNTS, GDO
 from custom_components.myq.api.errors import (
     AccessDenied,
     AuthenticationError,
@@ -92,16 +92,17 @@ def test_token_type_is_ignored_and_missing_access_token_is_rejected():
 
 @pytest.mark.parametrize("action", ["open", "close"])
 async def test_exact_door_command_route_and_body(tokens, door, action):
+    # GdoRemoteDataSource: the phone's open and close, with no body. Android Auto alone
+    # sends the device-action route with a trigger.
     client = Client(MagicMock(), tokens)
     client.http.request = AsyncMock(return_value=Response(204, {}, b""))
     await client.command(door, action)
     args = client.http.request.call_args
-    assert args.args == ("PUT", ACTIONS + "/api/v1.0/accounts/test-account/devices/TEST-GDO-1")
-    assert args.kwargs["json"] == {
-        "action": action,
-        "trigger": "myq_an",
-        "device_family": "garagedoor",
-    }
+    assert args.args == (
+        "PUT",
+        GDO + f"/api/v6.0/accounts/test-account/door_openers/TEST-GDO-1/{action}",
+    )
+    assert "json" not in args.kwargs and "data" not in args.kwargs
     assert args.kwargs["headers"] == {
         "Authorization": "Bearer " + tokens.access_token,
         "BrandId": "1",

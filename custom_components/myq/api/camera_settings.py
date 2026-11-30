@@ -1,9 +1,10 @@
 """Explicit camera settings recovered from Tend DTOs and their native mappers."""
 
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
 
-from .errors import CommandRejected
+from .errors import CommandRejected, ProtocolError
 from .models import Device, nested
 from .video import VIDEO, Video, camera_enabled
 
@@ -100,6 +101,7 @@ def value(details: dict, key: str) -> Any:
         "wake_on_motion": ("wakeOnMotion",),
         "power_saver": ("pwr", "powerSaverMode"),
         "chime_type": ("chime", "type"),
+        "voice_deterrent": ("cam", "voiceDeter", "enabled"),
     }
     if key not in paths:
         return None
@@ -128,6 +130,12 @@ def supported(details: dict, key: str) -> bool:
             bool(choices(details, key))
             and type(chime.get("enabled")) is bool
             and current in CHIME_ALIASES.values()
+        )
+    if key == "voice_deterrent":
+        # y80/i: the camera advertises voiceDeter and reports the setting.
+        return (
+            nested(details, "cap", "cam", "voiceDeter") is True
+            and type(value(details, key)) is bool
         )
     if key == "wake_on_motion":
         # i41/e1: a null value is NOT_COMPATIBLE. Where power saver modes exist, the
@@ -202,9 +210,81 @@ def light_limits(cap: dict, setting: dict) -> tuple[int, int] | None:
     return None
 
 
+@dataclass(frozen=True)
+class Voices:
+    """The voices a camera's voice deterrent can use (cam/voiceDeter/voices)."""
+
+    fileset: str | None
+    items: tuple[tuple[int, str], ...]
+
+    def label(self, index: Any) -> str | None:
+        return next((label for item, label in self.items if item == index), None)
+
+    def index(self, label: str) -> int | None:
+        return next((item for item, name in self.items if name == label), None)
+
+
+def parse_voices(data: Any) -> Voices:
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ProtocolError("MyQ camera voice list is invalid")
+    items: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    for row in data["items"]:
+        if not isinstance(row, dict):
+            continue
+        index, label = row.get("index"), row.get("label")
+        if (
+            type(index) is int
+            and isinstance(label, str)
+            and label.strip()
+            and len(label) <= 64
+            and index not in seen
+            and label not in {name for _, name in items}
+        ):
+            seen.add(index)
+            items.append((index, label.strip()))
+    fileset = data.get("filesetVersion")
+    return Voices(fileset if isinstance(fileset, str) and fileset else None, tuple(items[:32]))
+
+
+def voice_deterrent_voice(details: dict) -> Any:
+    return nested(details, "settings", "cam", "voiceDeter", "voice")
+
+
 class CameraSettings:
     def __init__(self, video: Video) -> None:
         self.video = video
+
+    async def voices(self, device: Device) -> Voices:
+        """Read each time, as the app's voice deterrent screen does (s80/m2)."""
+        response = await self.video.client.request(
+            "GET",
+            VIDEO,
+            self.video._path(device) + "/cam/voiceDeter/voices",
+            headers={"AntiCSRF": "AntiCSRF"},
+        )
+        return parse_voices(response.json())
+
+    @staticmethod
+    def _voice_payload(voices: Voices, index: int) -> dict:
+        """i41/e: on, with the voice's index and the list's fileset version if it has one."""
+        setting: dict[str, Any] = {"enabled": True, "voice": index}
+        if voices.fileset:
+            setting["filesetVersion"] = voices.fileset
+        return {"cam": {"voiceDeter": setting}}
+
+    async def set_voice(self, device: Device | None, index: int) -> None:
+        """Choose the voice deterrent's voice, which also turns it on, as in the app."""
+        if device is None:
+            raise CommandRejected("Camera is no longer registered")
+        async with self.video.settings_operation(device):
+            details = await self._details(device)
+            if not supported(details, "voice_deterrent"):
+                raise CommandRejected("The camera does not advertise this setting")
+            voices = await self.voices(device)
+            if type(index) is not int or voices.label(index) is None:
+                raise CommandRejected("Unknown voice")
+            await self._put(device, self._voice_payload(voices, index))
 
     async def _details(self, device: Device | None) -> dict:
         if device is None or not device.is_camera or not device.online:
@@ -258,6 +338,19 @@ class CameraSettings:
                     payload = {"statusLed": {"status": "ON" if desired else "OFF"}}
                 elif key == "wake_on_motion":
                     payload = {"wakeOnMotion": desired}
+                elif key == "voice_deterrent":
+                    if not desired:
+                        payload = {"cam": {"voiceDeter": {"enabled": False}}}
+                    else:
+                        # Turned on with the voice it has, or else the list's first.
+                        voices = await self.voices(device)
+                        current = voice_deterrent_voice(details)
+                        index = current if voices.label(current) is not None else None
+                        if index is None and voices.items:
+                            index = voices.items[0][0]
+                        if index is None:
+                            raise CommandRejected("The camera lists no voices")
+                        payload = self._voice_payload(voices, index)
                 elif key == "chime_enabled":
                     old = nested(details, "settings", "chime")
                     payload = {

@@ -6,9 +6,11 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 
 from .camera_entities import camera_entities
+from .climate_entities import thermostat_switch_entities
 from .entity import MyQEntity, discover_entities
 from .garage_entities import garage_switch_entities
 from .management_entities import management_switch_entities
+from .option_entities import option_switch_entities
 
 PARALLEL_UPDATES = 0
 
@@ -17,6 +19,8 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
     def factory(device):
         yield from garage_switch_entities(entry.runtime_data, device)
         yield from management_switch_entities(entry.runtime_data, device)
+        yield from thermostat_switch_entities(entry.runtime_data, device)
+        yield from option_switch_entities(entry.runtime_data, device)
         yield from camera_entities(entry.runtime_data, device, "switch")
         data = entry.runtime_data.data.cameras.get(device.key, {})
         settings, cap = data.get("settings", {}), data.get("cap", {})

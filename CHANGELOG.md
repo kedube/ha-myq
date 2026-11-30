@@ -5,6 +5,45 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Doors and gates open and close the way the MyQ phone app sends it, on MyQ's
+  opener service. The route used before is the one the app's Android Auto
+  support sends.
+- A door whose position MyQ doesn't know is not sent a command, and an unmanaged
+  lock is not sent one, as in the app.
+- When MyQ refuses a request and says why, the error shows MyQ's explanation,
+  as the app does.
+- A notification rule that is one half of a linked pair, such as a camera rule
+  tied to a door's, is turned on or off together with the other half, as in the
+  app.
+- **`snooze_alerts` takes `duration`**, with the app's choices: `two_hours`,
+  `four_hours` or `until_morning` (6:00 the next day). It replaces `minutes`;
+  automations that use `minutes` need changing. The action's description now
+  says what MyQ snoozes: the motion notifications of all the account's cameras.
+- The account's device list is read in the version its feature flags call for,
+  as in the app.
+
+### Added
+
+- `get_alerts` returns when the account's camera motion snooze ends.
+- Thermostats: **Temperature unit**, and the **Temperature alert** with its low
+  and high limits, for the account owner.
+- Standalone cameras: **Location**, for the account owner.
+- **Smart Secure**: a switch for the account owner, with actions to read it,
+  snooze it for two or four hours and change its schedules.
+- Cameras with a voice deterrent: **Voice deterrent** and its voice.
+- Wi-Fi chimes: **Chime volume** and **Status light**, for the account owner.
+- Keypads and locks that report it: **Wrong-PIN lockout**, **Wrong-PIN
+  attempts** and **Wrong-PIN lockout time**, for owners and co-owners.
+- Wi-Fi locks that haven't found which way their bolt turns: a **Calibrate
+  lock** button (disabled by default), for owners and co-owners.
+- `get_keypad_doors` and `rename_keypad_door`, for a video keypad's doors that
+  aren't paired with an opener.
+- A camera's firmware update shows MyQ's release notes.
+- Diagnostics show the device list's version and any failed read of these new
+  settings.
+
 ## [0.40] - 2026-11-30
 
 ### Changed

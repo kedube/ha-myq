@@ -1,7 +1,9 @@
-"""Notification rules and account snooze (alerts v6.1 / v6.0), from fo0/a and eo0/m.
+"""Notification rules and the camera motion snooze (alerts v6.1 / v6.0), from fo0/a and eo0/m.
 
 A rule is written back as the complete AlertDto it was read as (ho0/a), changing
-only is_enabled. Creating and deleting rules is not offered.
+only is_enabled. A linked rule is one half of a pair (CombinedCameraAccessAlert): both
+halves change together, through the linked route. Creating and deleting rules is not
+offered.
 """
 
 from __future__ import annotations
@@ -28,7 +30,13 @@ ALERT_FIELDS = (
     "schedules",
     "is_auto_created",
 )
-MAX_SNOOZE_MINUTES = 7 * 24 * 60
+# ho0/a: a linked_alert_id that is null, empty or all zeros means a rule on its own.
+UNLINKED = frozenset({None, "", "00000000-0000-0000-0000-000000000000"})
+# The app's snooze choices (zn0/SnoozeInterval): two hours, four hours, or until
+# 06:00 local time the next day.
+SNOOZE_HOURS = {"two_hours": 2, "four_hours": 4}
+SNOOZE_UNTIL_MORNING = "until_morning"
+SNOOZE_CHOICES = (*SNOOZE_HOURS, SNOOZE_UNTIL_MORNING)
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,23 @@ class AlertRule:
             if isinstance(item, dict) and isinstance(item.get("event_type"), str)
         ]
         return {"id": self.id, "name": self.name, "enabled": self.enabled, "events": events}
+
+    @property
+    def linked(self) -> bool:
+        value = self.dto.get("linked_alert_id")
+        return not (value is None or (isinstance(value, str) and value in UNLINKED))
+
+
+def partner(rule: AlertRule, rules: tuple[AlertRule, ...]) -> AlertRule | None:
+    """The other half of a linked rule: the rule whose linked_alert_id is this one's id."""
+    return next(
+        (
+            other
+            for other in rules
+            if other.id != rule.id and other.dto.get("linked_alert_id") == rule.id
+        ),
+        None,
+    )
 
 
 def parse_rules(data: Any) -> tuple[AlertRule, ...]:
@@ -82,6 +107,32 @@ def snooze_time(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
 
+def snooze_end(choice: str, now: datetime) -> datetime:
+    """When a snooze chosen now ends; ``now`` carries the local time zone.
+
+    "Until morning" is always the next calendar day at 06:00, even after midnight.
+    """
+    if now.tzinfo is None:
+        raise CommandRejected("The local time zone is unknown")
+    if choice in SNOOZE_HOURS:
+        return now + timedelta(hours=SNOOZE_HOURS[choice])
+    if choice == SNOOZE_UNTIL_MORNING:
+        return (now + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
+    raise CommandRejected("Snooze for two hours, four hours, or until 06:00 tomorrow")
+
+
+def _snooze_reading(value: Any) -> datetime | None:
+    """A snooze time as ho0/e reads it: UTC, with or without milliseconds."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    for layout in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(value, layout).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    return None
+
+
 class Alerts:
     def __init__(self, client: Client) -> None:
         self.client = client
@@ -102,30 +153,70 @@ class Alerts:
                 return rule
         raise CommandRejected("Alert rule is no longer associated with this device")
 
-    async def set_enabled(self, device: Device, rule: AlertRule, enabled: bool) -> None:
+    async def set_enabled(
+        self,
+        device: Device,
+        rule: AlertRule,
+        enabled: bool,
+        rules: tuple[AlertRule, ...] = (),
+    ) -> tuple[str, ...]:
+        """Turn a rule on or off, with its partner when it is linked; the IDs changed.
+
+        ``rules`` is the account's rules as just read, to find a linked rule's partner.
+        """
         if type(enabled) is not bool:
             raise CommandRejected("Alert state must be a Boolean")
-        body = {**deepcopy(rule.dto), "is_enabled": enabled}
+        if not rule.linked:
+            await self.client.device_mutation(
+                device,
+                "PUT",
+                ALERTS,
+                self._path(device.account_id) + "/" + quote(rule.id, safe=""),
+                headers=NATIVE_HEADERS,
+                json={**deepcopy(rule.dto), "is_enabled": enabled},
+            )
+            return (rule.id,)
+        other = partner(rule, rules)
+        if other is None:
+            raise CommandRejected("The other half of this linked alert rule was not found")
+        # co0/a, zn0/c: a pair is always written together, both changed alike.
         await self.client.device_mutation(
             device,
             "PUT",
             ALERTS,
-            self._path(device.account_id) + "/" + quote(rule.id, safe=""),
+            f"/api/v6.1/accounts/{quote(device.account_id, safe='')}/linked/alerts",
             headers=NATIVE_HEADERS,
-            json=body,
+            json={
+                "items": [{**deepcopy(item.dto), "is_enabled": enabled} for item in (rule, other)]
+            },
         )
+        return rule.id, other.id
 
     @staticmethod
     def _snooze_path(account_id: str) -> str:
         return f"/api/v6.0/accounts/{quote(account_id, safe='')}/alerts/snooze"
 
-    async def snooze(self, device: Device, minutes: int) -> dict[str, str]:
-        if type(minutes) is not int or not 1 <= minutes <= MAX_SNOOZE_MINUTES:
-            raise CommandRejected("Snooze for 1 minute to 7 days")
-        now = datetime.now(UTC)
+    async def snoozed_until(self, account_id: str) -> datetime | None:
+        """When the account's camera motion snooze ends; None when none is active.
+
+        204 means none (eo0/m); an end time already past is no snooze either (ff2/d).
+        """
+        response = await self.client.request(
+            "GET", ALERTS, self._snooze_path(account_id), headers=NATIVE_HEADERS
+        )
+        if response.status == 204 or not response.body.strip():
+            return None
+        data = response.json()
+        end = _snooze_reading(data.get("expires_at")) if isinstance(data, dict) else None
+        if end is None:
+            raise ProtocolError("MyQ snooze response is invalid")
+        return end if end > datetime.now(UTC) else None
+
+    async def snooze(self, device: Device, choice: str, now: datetime) -> dict[str, str]:
+        """Snooze the account's camera motion notifications, as one of the app's choices."""
         body = {
             "created_at": snooze_time(now),
-            "expires_at": snooze_time(now + timedelta(minutes=minutes)),
+            "expires_at": snooze_time(snooze_end(choice, now)),
         }
         await self.client.device_mutation(
             device,

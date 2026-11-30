@@ -4,6 +4,7 @@ import copy
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.helpers import entity_registry as er
@@ -22,7 +23,7 @@ from custom_components.myq.api.const import (
     LAMPS,
     PARTNER_DEVICES,
 )
-from custom_components.myq.api.errors import CommandRejected
+from custom_components.myq.api.errors import CommandRejected, ProtocolError
 from custom_components.myq.api.garage import can_set_lock_mode, is_3c_opener
 from custom_components.myq.api.history import ACCOUNTHISTORY, History, parse_page
 from custom_components.myq.api.http import Response
@@ -585,14 +586,70 @@ def test_snooze_time_format():
 
 async def test_snooze_wire(http, tokens, door):
     http.request.return_value = Response(204, {}, b"")
-    body = await Alerts(Client(transport=http, tokens=tokens)).snooze(door, 60)
+    now = datetime(2026, 11, 20, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    body = await Alerts(Client(transport=http, tokens=tokens)).snooze(door, "two_hours", now)
     assert http.request.call_args.args == (
         "POST",
         f"{alerts_api.ALERTS}/api/v6.0/accounts/test-account/alerts/snooze",
     )
-    assert http.request.call_args.kwargs["json"] == body
+    assert (
+        http.request.call_args.kwargs["json"]
+        == body
+        == {
+            "created_at": "2026-11-20T06:30:00.000Z",
+            "expires_at": "2026-11-20T08:30:00.000Z",
+        }
+    )
     with pytest.raises(CommandRejected):
-        await Alerts(Client(transport=http, tokens=tokens)).snooze(door, 0)
+        await Alerts(Client(transport=http, tokens=tokens)).snooze(door, "sixty_minutes", now)
+
+
+@pytest.mark.parametrize(
+    "choice,hour,expected",
+    [
+        ("four_hours", 22, "2026-11-21T07:00:00.000Z"),
+        # Always the next calendar day at 06:00 local time, even just after midnight.
+        ("until_morning", 22, "2026-11-21T11:00:00.000Z"),
+        ("until_morning", 1, "2026-11-21T11:00:00.000Z"),
+    ],
+)
+def test_the_apps_snooze_choices(choice, hour, expected):
+    now = datetime(2026, 11, 20, hour, tzinfo=ZoneInfo("America/New_York"))
+    assert snooze_time(alerts_api.snooze_end(choice, now)) == expected
+    with pytest.raises(CommandRejected):
+        alerts_api.snooze_end(choice, now.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize(
+    "answer,expected",
+    [
+        (Response(204, {}, b""), None),
+        (
+            json_response(
+                {"created_at": "2026-11-20T06:30:00.000Z", "expires_at": "2099-01-01T00:00:00.000Z"}
+            ),
+            datetime(2099, 1, 1, tzinfo=UTC),
+        ),
+        # An end already past is no snooze.
+        (
+            json_response(
+                {"created_at": "2026-11-20T06:30:00Z", "expires_at": "2026-11-20T08:30:00Z"}
+            ),
+            None,
+        ),
+    ],
+)
+async def test_the_current_snooze_is_read(http, tokens, answer, expected):
+    http.request.return_value = answer
+    alerts = Alerts(Client(transport=http, tokens=tokens))
+    assert await alerts.snoozed_until("test-account") == expected
+    assert http.request.call_args.args == (
+        "GET",
+        f"{alerts_api.ALERTS}/api/v6.0/accounts/test-account/alerts/snooze",
+    )
+    http.request.return_value = json_response({"expires_at": None})
+    with pytest.raises(ProtocolError):
+        await alerts.snoozed_until("test-account")
 
 
 async def test_alert_rule_switch_toggles_and_confirms(hass, entry, door):

@@ -133,6 +133,19 @@
         "camera": "Keep the camera's own settings",
         "fixed": "Quality 3 at 20 frames a second (earlier releases)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 hours",
+        "four_hours": "4 hours",
+        "until_morning": "Until 6:00 tomorrow"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 hours",
+        "four_hours": "4 hours"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "Clear PIN lockout"
+      },
+      "calibrate_lock": {
+        "name": "Calibrate lock"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Siren volume"
+      },
+      "temperature_alert_lower": {
+        "name": "Temperature alert low"
+      },
+      "temperature_alert_upper": {
+        "name": "Temperature alert high"
+      },
+      "chime_volume": {
+        "name": "Chime volume"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Mechanical",
           "digital": "Digital"
+        }
+      },
+      "temperature_unit": {
+        "name": "Temperature unit",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Location",
+        "state": {
+          "inside_garage": "Inside garage",
+          "front_door": "Front door",
+          "back_door": "Back door",
+          "living_room": "Living room",
+          "bedroom": "Bedroom",
+          "basement": "Basement",
+          "other": "Other"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Voice deterrent voice"
+      },
+      "pin_lockout_attempts": {
+        "name": "Wrong-PIN attempts"
+      },
+      "pin_lockout_duration": {
+        "name": "Wrong-PIN lockout time",
+        "state": {
+          "60": "1 minute",
+          "120": "2 minutes",
+          "180": "3 minutes",
+          "240": "4 minutes",
+          "300": "5 minutes",
+          "600": "10 minutes",
+          "900": "15 minutes",
+          "1800": "30 minutes"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Alert: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Temperature alert"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Status light"
+      },
+      "pin_lockout": {
+        "name": "Wrong-PIN lockout"
+      },
+      "voice_deterrent": {
+        "name": "Voice deterrent"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "This entry was made by Home Assistant's former MyQ integration and can't be used. Delete it, then add MyQ again."
+    },
+    "service_refused": {
+      "message": "MyQ refused the request: {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Get alerts",
-      "description": "Return the device's MyQ notification rules and whether each is enabled. Requires a Home Assistant administrator.",
+      "description": "Return the device's MyQ notification rules, whether each is enabled, and when the account's camera motion snooze ends. Requires a Home Assistant administrator.",
       "fields": {
         "device_id": {
           "name": "Device",
@@ -943,21 +1024,21 @@
     },
     "snooze_alerts": {
       "name": "Snooze alerts",
-      "description": "Snooze all MyQ notifications for the device's account for a number of minutes. Requires a Home Assistant administrator.",
+      "description": "Snooze the motion notifications of all the cameras in the device's account, with the MyQ app's choices: 2 hours, 4 hours, or until 6:00 tomorrow. Owners and co-owners. Requires a Home Assistant administrator.",
       "fields": {
         "device_id": {
           "name": "Device",
           "description": "Currently registered MyQ device."
         },
-        "minutes": {
-          "name": "Minutes",
-          "description": "Snooze length, 1 minute to 7 days."
+        "duration": {
+          "name": "Duration",
+          "description": "How long the snooze lasts."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Cancel alert snooze",
-      "description": "End an active MyQ notification snooze for the device's account. Requires a Home Assistant administrator.",
+      "description": "End the camera motion snooze of the device's account. Requires a Home Assistant administrator.",
       "fields": {
         "device_id": {
           "name": "Device",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Device",
           "description": "Currently registered MyQ device."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Get keypad doors",
+      "description": "Return a video keypad's doors: the button each is on, its name, and whether it is paired with an opener. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Rename keypad door",
+      "description": "Rename a video keypad door that isn't paired with an opener; a paired door takes the opener's name. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        },
+        "door_number": {
+          "name": "Door number",
+          "description": "The keypad button the door is on, 1 to 9."
+        },
+        "name": {
+          "name": "Name",
+          "description": "1 to 24 characters."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Get Smart Secure",
+      "description": "Return the account's Smart Secure configurations: whether each is on, its cameras and actions, its snooze and its schedules. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Snooze Smart Secure",
+      "description": "Snooze a Smart Secure configuration for 2 or 4 hours, as the MyQ app does. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        },
+        "configuration_id": {
+          "name": "Configuration ID",
+          "description": "From Get Smart Secure."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the snooze lasts."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "End Smart Secure snooze",
+      "description": "End a Smart Secure configuration's snooze. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        },
+        "configuration_id": {
+          "name": "Configuration ID",
+          "description": "From Get Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Save Smart Secure schedule",
+      "description": "Add a schedule to a Smart Secure configuration, or change one. An end before the start runs into the next day; 00:00:00 to 23:59:59 is all day. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        },
+        "configuration_id": {
+          "name": "Configuration ID",
+          "description": "From Get Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Leave out to add a schedule."
+        },
+        "label": {
+          "name": "Label",
+          "description": "1 to 64 characters."
+        },
+        "days": {
+          "name": "Days",
+          "description": "Weekdays in the existing configuration time zone."
+        },
+        "start_time": {
+          "name": "Start time",
+          "description": "Local time, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "End time",
+          "description": "Local time, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "Whether the schedule is on."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Delete Smart Secure schedule",
+      "description": "Delete a schedule from a Smart Secure configuration. Deleting its last schedule turns Smart Secure off, as the MyQ app warns. The account owner only. Requires a Home Assistant administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "Currently registered MyQ device."
+        },
+        "configuration_id": {
+          "name": "Configuration ID",
+          "description": "From Get Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Schedule ID",
+          "description": "Existing schedule ID; omit when adding a schedule."
         }
       }
     }

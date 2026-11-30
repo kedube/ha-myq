@@ -343,14 +343,15 @@ snooze_alerts:
       selector:
         device:
           integration: myq
-    minutes:
+    duration:
       required: true
       selector:
-        number:
-          min: 1
-          max: 10080
-          unit_of_measurement: min
-          mode: box
+        select:
+          translation_key: snooze_duration
+          options:
+            - two_hours
+            - four_hours
+            - until_morning
 cancel_alert_snooze:
   fields:
     device_id:
@@ -365,3 +366,125 @@ get_thermostat_programs:
       selector:
         device:
           integration: myq
+get_smart_secure:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+snooze_smart_secure:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+    configuration_id:
+      required: true
+      selector:
+        text: {}
+    duration:
+      required: true
+      selector:
+        select:
+          translation_key: smart_secure_snooze
+          options:
+          - two_hours
+          - four_hours
+end_smart_secure_snooze:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+    configuration_id:
+      required: true
+      selector:
+        text: {}
+save_smart_secure_schedule:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+    configuration_id:
+      required: true
+      selector:
+        text: {}
+    schedule_id:
+      required: false
+      selector:
+        text: {}
+    label:
+      required: true
+      selector:
+        text: {}
+    days:
+      required: true
+      selector:
+        select:
+          translation_key: weekday
+          options:
+          - monday
+          - tuesday
+          - wednesday
+          - thursday
+          - friday
+          - saturday
+          - sunday
+          multiple: true
+    start_time:
+      required: true
+      selector:
+        text: {}
+    end_time:
+      required: true
+      selector:
+        text: {}
+    enabled:
+      required: true
+      selector:
+        boolean: {}
+delete_smart_secure_schedule:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+    configuration_id:
+      required: true
+      selector:
+        text: {}
+    schedule_id:
+      required: true
+      selector:
+        text: {}
+get_keypad_doors:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+rename_keypad_door:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: myq
+    door_number:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 9
+          mode: box
+    name:
+      required: true
+      selector:
+        text: {}

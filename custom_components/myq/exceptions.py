@@ -17,6 +17,7 @@ from .api.errors import (
     MyQError,
     ProtocolError,
     RateLimited,
+    ServiceRefused,
     SessionRenewalFailed,
 )
 from .const import DOMAIN
@@ -36,7 +37,11 @@ KINDS: tuple[tuple[type[MyQError], str], ...] = (
 
 def translation(err: MyQError) -> dict[str, Any]:
     """Keyword arguments that give any HomeAssistantError a translated message."""
-    key = next((key for kind, key in KINDS if isinstance(err, kind)), "myq_error")
+    if isinstance(err, ServiceRefused) and err.description:
+        # MyQ said why, as the app shows it.
+        key = "service_refused"
+    else:
+        key = next((key for kind, key in KINDS if isinstance(err, kind)), "myq_error")
     return {
         "translation_domain": DOMAIN,
         "translation_key": key,

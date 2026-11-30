@@ -61,7 +61,13 @@ def camera_entities(coordinator, device, platform: str):
         return
     details = coordinator.data.cameras.get(device.key, {})
     keys = {
-        "switch": ("status_led", "chime_enabled", "auto_tracking", "wake_on_motion"),
+        "switch": (
+            "status_led",
+            "chime_enabled",
+            "auto_tracking",
+            "wake_on_motion",
+            "voice_deterrent",
+        ),
         "number": ("motion_sensitivity", "siren_volume"),
         "select": ("rotation", "night_vision", "power_saver", "chime_type"),
     }

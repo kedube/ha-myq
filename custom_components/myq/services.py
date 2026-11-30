@@ -14,10 +14,13 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, cal
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.util import dt as dt_util
 
+from .api.alerts import SNOOZE_CHOICES
 from .api.climate import programs as thermostat_programs
-from .api.errors import CommandRejected, MyQError
+from .api.errors import AuthenticationError, CommandRejected, MyQError
 from .api.management import AUTO_RELOCK_SECONDS, SCHEDULE_FEATURES, WEEKDAYS
+from .api.smart_secure import SNOOZE_HOURS as SMART_SECURE_SNOOZE
 from .api.validation import validate_session
 from .const import DOMAIN
 from .device_registry import find_device
@@ -95,12 +98,37 @@ SCHEMAS: dict[str, dict[vol.Marker, Any]] = {
     "rename_device": {**_DEVICE, vol.Required("name"): cv.string},
     "get_device_history": {**_DEVICE, vol.Optional("continuation"): cv.string},
     "get_alerts": _DEVICE,
-    "snooze_alerts": {
-        **_DEVICE,
-        vol.Required("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=7 * 24 * 60)),
-    },
+    "snooze_alerts": {**_DEVICE, vol.Required("duration"): vol.In(SNOOZE_CHOICES)},
     "cancel_alert_snooze": _DEVICE,
     "get_thermostat_programs": _DEVICE,
+    "get_keypad_doors": _DEVICE,
+    "rename_keypad_door": {
+        **_DEVICE,
+        vol.Required("door_number"): vol.All(vol.Coerce(int), vol.Range(min=1, max=9)),
+        vol.Required("name"): cv.string,
+    },
+    "get_smart_secure": _DEVICE,
+    "snooze_smart_secure": {
+        **_DEVICE,
+        vol.Required("configuration_id"): cv.string,
+        vol.Required("duration"): vol.In(tuple(SMART_SECURE_SNOOZE)),
+    },
+    "end_smart_secure_snooze": {**_DEVICE, vol.Required("configuration_id"): cv.string},
+    "save_smart_secure_schedule": {
+        **_DEVICE,
+        vol.Required("configuration_id"): cv.string,
+        vol.Optional("schedule_id"): cv.string,
+        vol.Required("label"): cv.string,
+        vol.Required("days"): vol.All(cv.ensure_list, [vol.In(WEEKDAYS)]),
+        vol.Required("start_time"): cv.string,
+        vol.Required("end_time"): cv.string,
+        vol.Required("enabled"): cv.boolean,
+    },
+    "delete_smart_secure_schedule": {
+        **_DEVICE,
+        vol.Required("configuration_id"): cv.string,
+        vol.Required("schedule_id"): cv.string,
+    },
     "get_guests": _DEVICE,
     "set_guest_devices": {
         **_DEVICE,
@@ -115,6 +143,14 @@ SCHEMAS: dict[str, dict[vol.Marker, Any]] = {
         vol.Required("account_user_id"): cv.string,
     },
 }
+SMART_SECURE_CHANGES = frozenset(
+    {
+        "snooze_smart_secure",
+        "end_smart_secure_snooze",
+        "save_smart_secure_schedule",
+        "delete_smart_secure_schedule",
+    }
+)
 _RESPONSES = {
     "validate_session",
     "get_accessories",
@@ -124,6 +160,8 @@ _RESPONSES = {
     "get_device_history",
     "get_alerts",
     "get_thermostat_programs",
+    "get_smart_secure",
+    "get_keypad_doors",
 }
 
 
@@ -258,22 +296,59 @@ def async_register_services(hass: HomeAssistant) -> None:
             if call.service == "get_alerts":
                 await management.require_access(device.account_id, "alerts", "View")
                 rules = await coordinator.alerts.rules(device.account_id)
-                return {
+                result = {
                     "alerts": [rule.summary() for rule in rules if rule.serial == device.serial]
                 }
+                try:
+                    # The account's camera motion snooze, as the app's toolbar shows it.
+                    until = await coordinator.alerts.snoozed_until(device.account_id)
+                except AuthenticationError:
+                    raise
+                except MyQError:
+                    return result  # Left out: the rules are still worth returning.
+                result["snoozed_until"] = until.isoformat() if until is not None else None
+                return result
             if call.service == "get_thermostat_programs":
                 await management.require_access(device.account_id, "devices", "View")
                 return await thermostat_programs(coordinator.client, device)
             if call.service in {"snooze_alerts", "cancel_alert_snooze"}:
-                # Account-wide: MyQ snoozes every notification for the account. The app
-                # shows the snooze control to owners and co-owners (main/i5).
+                # Account-wide: the motion notifications of all the account's cameras.
+                # The app shows the snooze control to owners and co-owners (main/i5).
                 await management.require_access(
                     device.account_id, "alerts", "Manage", owner=True, co_owner=True
                 )
                 if call.service == "snooze_alerts":
-                    await coordinator.alerts.snooze(device, data["minutes"])
+                    await coordinator.alerts.snooze(device, data["duration"], dt_util.now())
                 else:
                     await coordinator.alerts.cancel_snooze(device)
+                return None
+            if call.service == "get_keypad_doors":
+                # The keypad's doors, numbered as its buttons, and their names.
+                await management.require_access(device.account_id, "devices", "View")
+                return {"doors": await coordinator.options.keypad_doors(device)}
+            if call.service == "rename_keypad_door":
+                await coordinator.options.rename_keypad_door(
+                    device, data["door_number"], data["name"]
+                )
+                return None
+            if call.service == "get_smart_secure":
+                # The account's Smart Secure, which the app shows its owner.
+                await management.require_access(device.account_id, "devices", "Manage", owner=True)
+                names = {item.serial: item.name for item in coordinator.data.devices.values()}
+                items = await coordinator.smart_secure.configurations(device.account_id)
+                return {"configurations": [item.summary(names) for item in items]}
+            if call.service in SMART_SECURE_CHANGES:
+                smart_secure = coordinator.smart_secure
+                change = {
+                    "snooze_smart_secure": smart_secure.snooze,
+                    "end_smart_secure_snooze": smart_secure.end_snooze,
+                    "save_smart_secure_schedule": smart_secure.save_schedule,
+                    "delete_smart_secure_schedule": smart_secure.delete_schedule,
+                }[call.service]
+                configuration_id = data.pop("configuration_id")
+                await coordinator.async_smart_secure(
+                    device.account_id, change(device, configuration_id, **data)
+                )
                 return None
             if call.service == "save_schedule" and "configuration_id" not in data:
                 if "schedule_id" in data:
@@ -317,7 +392,12 @@ def async_register_services(hass: HomeAssistant) -> None:
             return None
 
         # A read changes nothing: it must not drop every cache and force a full poll.
-        runner = coordinator.query if call.service in _RESPONSES else coordinator.execute
+        # A Smart Secure change runs its own execute(), to read the account again.
+        runner = (
+            coordinator.query
+            if call.service in _RESPONSES | SMART_SECURE_CHANGES
+            else coordinator.execute
+        )
         return await runner(operation())
 
     for name, schema in SCHEMAS.items():

@@ -8,7 +8,7 @@ import aiohttp
 
 from .android_http import AndroidHttp
 from .backoff import ServiceBackoff
-from .const import ACCOUNTS, ACTIONS, DEVICES, LAMPS, NATIVE_API_BASES, NATIVE_HEADERS, PROFILES
+from .const import ACCOUNTS, DEVICES, GDO, LAMPS, NATIVE_API_BASES, NATIVE_HEADERS, PROFILES
 from .errors import (
     CannotConnect,
     CommandRejected,
@@ -21,6 +21,17 @@ from .exclusive import ExclusiveLocks
 from .http import HttpTransport, Response, check_status, renewable
 from .models import Account, Device, object_list
 from .tokens import TokenManager, Tokens
+
+# wy0/i.q: the account device list, and the single-device read, use a newer version
+# when the account has these flags.
+LIST_V62_FLAGS = frozenset({"enable_third_party_devices", "enable_builder_program"})
+LIST_V61_FLAG = "enable_new_lock_integration"
+
+
+def list_version(flags: frozenset[str]) -> str:
+    if flags & LIST_V62_FLAGS:
+        return "v6.2"
+    return "v6.1" if LIST_V61_FLAG in flags else "v6.0"
 
 
 class Client:
@@ -43,6 +54,9 @@ class Client:
         self._command_locks = ExclusiveLocks()
         # The last accounts list, for owner checks that need no extra request.
         self.known_accounts: tuple[Account, ...] = ()
+        # The account's feature flags as last read (Video.account_features keeps them
+        # fresh); they choose the device list's version.
+        self.flags: frozenset[str] = frozenset()
         # One deadline per origin: share the transport's store when it keeps one.
         # Injected transports that return 429 instead of raising get a local store.
         shared = getattr(self.http, "backoff", None)
@@ -142,7 +156,9 @@ class Client:
         return accounts
 
     async def devices(self, account_id: str) -> list[Device]:
-        path = f"/api/v6.0/Accounts/{quote(account_id, safe='')}/Devices"
+        # Every version is the same DeviceList with the same items (yc1/DeviceList).
+        version = list_version(self.flags)
+        path = f"/api/{version}/Accounts/{quote(account_id, safe='')}/Devices"
         data = (await self.request("GET", DEVICES, path)).json()
         rows = object_list(data, "items")
         # The app's DeviceList has count/href but no paging parameter. Do not
@@ -191,17 +207,14 @@ class Client:
         if device is None:
             raise CommandRejected("Device is no longer registered")
         device.validate_command(action)
+        # The phone's door control (GdoRemoteDataSource): PUT .../open or .../close on
+        # the opener service, no body, for every kind of door. The device-action route,
+        # with a trigger, is what Android Auto sends.
         path = (
-            f"/api/v1.0/accounts/{quote(device.account_id, safe='')}/devices/"
-            f"{quote(device.serial, safe='')}"
+            f"/api/v6.0/accounts/{quote(device.account_id, safe='')}/door_openers/"
+            f"{quote(device.serial, safe='')}/{action}"
         )
-        await self.device_mutation(
-            device,
-            "PUT",
-            ACTIONS,
-            path,
-            json={"action": action, "trigger": "myq_an", "device_family": "garagedoor"},
-        )
+        await self.device_mutation(device, "PUT", GDO, path)
 
     async def lamp(self, device: Device | None, enabled: bool) -> None:
         if device is None or not device.is_lamp or not device.online or type(enabled) is not bool:

@@ -133,6 +133,19 @@
         "camera": "カメラ自体の設定のままにする",
         "fixed": "画質 3、毎秒 20 フレーム（以前のリリース）"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 時間",
+        "four_hours": "4 時間",
+        "until_morning": "明日の 6:00 まで"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 時間",
+        "four_hours": "4 時間"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "PIN ロックアウトを解除"
+      },
+      "calibrate_lock": {
+        "name": "ロックを調整"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "サイレンの音量"
+      },
+      "temperature_alert_lower": {
+        "name": "温度アラート下限"
+      },
+      "temperature_alert_upper": {
+        "name": "温度アラート上限"
+      },
+      "chime_volume": {
+        "name": "チャイムの音量"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "機械式",
           "digital": "デジタル式"
+        }
+      },
+      "temperature_unit": {
+        "name": "温度の単位",
+        "state": {
+          "celsius": "摂氏",
+          "fahrenheit": "華氏"
+        }
+      },
+      "camera_location": {
+        "name": "設置場所",
+        "state": {
+          "inside_garage": "ガレージ内",
+          "front_door": "玄関",
+          "back_door": "勝手口",
+          "living_room": "リビング",
+          "bedroom": "寝室",
+          "basement": "地下室",
+          "other": "その他"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "音声威嚇の声"
+      },
+      "pin_lockout_attempts": {
+        "name": "誤った PIN の試行回数"
+      },
+      "pin_lockout_duration": {
+        "name": "誤った PIN によるロック時間",
+        "state": {
+          "60": "1 分",
+          "120": "2 分",
+          "180": "3 分",
+          "240": "4 分",
+          "300": "5 分",
+          "600": "10 分",
+          "900": "15 分",
+          "1800": "30 分"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "アラート：{rule}"
+      },
+      "temperature_alert": {
+        "name": "温度アラート"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "ステータスライト"
+      },
+      "pin_lockout": {
+        "name": "誤った PIN によるロック"
+      },
+      "voice_deterrent": {
+        "name": "音声威嚇"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "この設定エントリは Home Assistant の以前の MyQ 統合で作成されたもので、使用できません。削除してから、MyQ をもう一度追加してください。"
+    },
+    "service_refused": {
+      "message": "MyQ がリクエストを拒否しました：{detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "アラートを取得",
-      "description": "デバイスの MyQ 通知ルールと、それぞれが有効かどうかを返します。Home Assistant の管理者権限が必要です。",
+      "description": "デバイスの MyQ 通知ルール、各ルールが有効かどうか、アカウントのカメラのモーション通知の一時停止がいつ終わるかを返します。 Home Assistant の管理者権限が必要です。",
       "fields": {
         "device_id": {
           "name": "デバイス",
@@ -942,22 +1023,22 @@
       }
     },
     "snooze_alerts": {
-      "name": "アラートをスヌーズ",
-      "description": "デバイスのアカウントのすべての MyQ 通知を、指定した分数だけスヌーズします。Home Assistant の管理者権限が必要です。",
+      "name": "アラートを一時停止",
+      "description": "デバイスのアカウントにあるすべてのカメラのモーション通知を、MyQ アプリと同じ選択肢（2 時間、4 時間、明日の 6:00 まで）で一時停止します。所有者と共同所有者。 Home Assistant の管理者権限が必要です。",
       "fields": {
         "device_id": {
           "name": "デバイス",
           "description": "現在登録されている MyQ デバイスです。"
         },
-        "minutes": {
-          "name": "分",
-          "description": "スヌーズの長さ（1 分～7 日）です。"
+        "duration": {
+          "name": "期間",
+          "description": "一時停止する時間。"
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "アラートのスヌーズを解除",
-      "description": "デバイスのアカウントで有効になっている MyQ 通知のスヌーズを終了します。Home Assistant の管理者権限が必要です。",
+      "description": "デバイスのアカウントのカメラのモーション通知の一時停止を終了します。 Home Assistant の管理者権限が必要です。",
       "fields": {
         "device_id": {
           "name": "デバイス",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "デバイス",
           "description": "現在登録されている MyQ デバイスです。"
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "キーパッドのドアを取得",
+      "description": "ビデオキーパッドのドアを返します：各ドアのボタン、名前、オープナーとペアリングされているかどうか。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "キーパッドのドア名を変更",
+      "description": "オープナーとペアリングされていないビデオキーパッドのドアの名前を変更します。ペアリング済みのドアはオープナーの名前になります。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        },
+        "door_number": {
+          "name": "ドア番号",
+          "description": "ドアに対応するキーパッドのボタン（1～9）。"
+        },
+        "name": {
+          "name": "名前",
+          "description": "1～24 文字。"
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Smart Secure を取得",
+      "description": "アカウントの Smart Secure 設定を返します：各設定がオンかどうか、カメラとアクション、一時停止、スケジュール。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Smart Secure を一時停止",
+      "description": "MyQ アプリと同じく、Smart Secure 設定を 2 時間または 4 時間一時停止します。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        },
+        "configuration_id": {
+          "name": "設定 ID",
+          "description": "「Smart Secure を取得」で確認できます。"
+        },
+        "duration": {
+          "name": "期間",
+          "description": "一時停止する時間。"
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Smart Secure の一時停止を終了",
+      "description": "Smart Secure 設定の一時停止を終了します。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        },
+        "configuration_id": {
+          "name": "設定 ID",
+          "description": "「Smart Secure を取得」で確認できます。"
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Smart Secure のスケジュールを保存",
+      "description": "Smart Secure 設定にスケジュールを追加、または変更します。終了が開始より前の場合は翌日まで続きます。00:00:00～23:59:59 は終日です。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        },
+        "configuration_id": {
+          "name": "設定 ID",
+          "description": "「Smart Secure を取得」で確認できます。"
+        },
+        "schedule_id": {
+          "name": "スケジュール ID",
+          "description": "スケジュールを追加する場合は省略します。"
+        },
+        "label": {
+          "name": "ラベル",
+          "description": "1～64 文字。"
+        },
+        "days": {
+          "name": "曜日",
+          "description": "既存の設定のタイムゾーンでの曜日です。"
+        },
+        "start_time": {
+          "name": "開始時刻",
+          "description": "現地時刻（HH:MM:SS）。"
+        },
+        "end_time": {
+          "name": "終了時刻",
+          "description": "現地時刻（HH:MM:SS）。"
+        },
+        "enabled": {
+          "name": "有効",
+          "description": "スケジュールをオンにするかどうか。"
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Smart Secure のスケジュールを削除",
+      "description": "Smart Secure 設定からスケジュールを削除します。MyQ アプリが警告するとおり、最後のスケジュールを削除すると Smart Secure はオフになります。 アカウント所有者のみ。 Home Assistant の管理者権限が必要です。",
+      "fields": {
+        "device_id": {
+          "name": "デバイス",
+          "description": "現在登録されている MyQ デバイスです。"
+        },
+        "configuration_id": {
+          "name": "設定 ID",
+          "description": "「Smart Secure を取得」で確認できます。"
+        },
+        "schedule_id": {
+          "name": "スケジュール ID",
+          "description": "既存のスケジュール ID です。スケジュールを追加する場合は省略します。"
         }
       }
     }

@@ -1,6 +1,5 @@
 """Transport failures remain useful without revealing authentication URLs."""
 
-import json
 import ssl
 import traceback
 from types import SimpleNamespace
@@ -127,7 +126,7 @@ async def test_accepted_door_command_with_lost_response_is_not_resent(
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         base = f"http://127.0.0.1:{runner.addresses[0][1]}"
-        monkeypatch.setattr("custom_components.myq.api.client.ACTIONS", base)
+        monkeypatch.setattr("custom_components.myq.api.client.GDO", base)
         if native:
             monkeypatch.setattr("custom_components.myq.api.client.NATIVE_API_BASES", {base})
         middleware_chain = (session_middleware,)
@@ -140,7 +139,7 @@ async def test_accepted_door_command_with_lost_response_is_not_resent(
                 await client.close()
             assert len(received) == 1
             assert received[0][0] == "PUT"
-            assert json.loads(received[0][1])["action"] == "open"
+            assert received[0][1] == b""  # The opener route's action is in its path.
             assert received[0][2] == (None if native else "retained")
             assert session._middlewares is middleware_chain
             assert session._retry_connection is True

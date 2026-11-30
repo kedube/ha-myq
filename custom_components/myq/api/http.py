@@ -20,11 +20,13 @@ from .errors import (
     ProtocolError,
     RateLimited,
     RequestUnauthorized,
+    ServiceRefused,
 )
 from .native import browser_header, uses_native_profile
 
 # ft0/c1.a: body codes that mean "renew the access token and send again".
 RENEWABLE_CODES = frozenset({"401.102", "401"})
+MAX_DESCRIPTION = 200
 
 
 @dataclass(repr=False)
@@ -223,6 +225,32 @@ def renewable(response: Response) -> bool:
     return code in RENEWABLE_CODES
 
 
+def refusal(response: Response) -> tuple[str | None, str | None]:
+    """A refusal's description and sub-code, as the app shows them (pt0/k).
+
+    The body must be a JSON object with a string ``code`` of at least four characters
+    and a string ``description``. The description is made one printable line of at
+    most MAX_DESCRIPTION characters; the sub-code is the code after its first four.
+    """
+    try:
+        data = response.json()
+    except ProtocolError:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    code, description = data.get("code"), data.get("description")
+    if not isinstance(code, str) or len(code) < 4 or not isinstance(description, str):
+        return None, None
+    text = " ".join("".join(c if c.isprintable() else " " for c in description).split())
+    if not text:
+        return None, None
+    if len(text) > MAX_DESCRIPTION:
+        text = text[: MAX_DESCRIPTION - 1].rstrip() + "…"
+    sub_code = code[4:].strip()
+    valid = sub_code and len(sub_code) <= 16 and all(c.isalnum() or c in ".-_" for c in sub_code)
+    return text, sub_code if valid else None
+
+
 def check_status(response: Response) -> None:
     if is_browser_challenge(response.headers):
         raise BrowserVerificationRequired()
@@ -237,5 +265,7 @@ def check_status(response: Response) -> None:
         raise AccessDenied("MyQ denied access; permissions or app verification may be required")
     if response.status >= 500:
         raise CannotConnect("MyQ service is temporarily unavailable")
+    if 400 <= response.status < 500:
+        raise ServiceRefused(response.status, *refusal(response))
     if not 200 <= response.status < 300:
         raise ProtocolError(f"Unexpected MyQ HTTP status {response.status}")

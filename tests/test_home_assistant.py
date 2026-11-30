@@ -279,11 +279,13 @@ async def test_cover_service_sends_once_and_refreshes_observed_state(
         )
         await hass.async_block_till_done()
     request.assert_awaited_once()
+    # The phone's route: the opener service, the action in the path, no body.
     assert request.call_args.args == (
         "PUT",
-        "https://devices-action.myq-cloud.com/api/v1.0/accounts/test-account/devices/TEST-GDO-1",
+        "https://account-devices-gdo.myq-cloud.com/api/v6.0/accounts/test-account/"
+        f"door_openers/TEST-GDO-1/{action}",
     )
-    assert request.call_args.kwargs["json"]["action"] == action
+    assert "json" not in request.call_args.kwargs
     read.assert_awaited_once_with("test-account")  # The follow-up reads one account.
     # A successful HTTP acknowledgment alone must not imply that the door moved.
     assert hass.states.get(cover_id).state == reported

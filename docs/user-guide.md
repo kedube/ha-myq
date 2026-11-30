@@ -28,17 +28,23 @@ your current role first.
 | **Virtual (learned) doors** | Cover and door-sensor status. Monitor-only unless changed in the app. | Control while monitor-only |
 | **Gates and commercial doors** | Cover with open/close. | Stop, position, pedestrian or hold-open modes |
 | **Lamps** | Light with on/off. | Brightness or colour |
-| **Cameras** | Camera entity, settings, controls and recordings. See [cameras](#cameras). | Live video on cameras that are neither TC cameras nor on MyQ's WebRTC route |
-| **Wi-Fi and partner locks** | Lock with lock/unlock and state. Wi-Fi lock owners and co-owners also get **Automatic lock delay** and **Door sensor**. | Bluetooth-only operations, partner-lock settings |
+| **Cameras** | Camera entity, settings, controls and recordings. Owners of a standalone camera also get its **Location**. See [cameras](#cameras). | Live video on cameras that are neither TC cameras nor on MyQ's WebRTC route |
+| **Wi-Fi and partner locks** | Lock with lock/unlock and state. Wi-Fi lock owners and co-owners also get **Automatic lock delay**, **Door sensor**, and a **Calibrate lock** button (disabled by default) while the lock hasn't found which way its bolt turns. | Bluetooth-only operations, partner-lock settings |
 | **Gateway-connected locks** | Lock with lock/unlock and state. Owners get **Auto relock** and **Auto relock delay**. Lock PINs through [actions](#actions). | Bluetooth-only operations |
-| **Linked thermostats** | Climate entity with the thermostat's modes, fan modes and setpoint limits, and what it is doing. Presets and schedules can be read through an action. | Changing presets or schedules |
+| **Linked thermostats** | Climate entity with the thermostat's modes, fan modes and setpoint limits, and what it is doing. Owners also get **Temperature unit** and the **Temperature alert** with its **low** and **high** limits. Presets and schedules can be read through an action. | Changing presets or schedules |
+| **Wi-Fi chimes** | Owners get **Chime volume** and **Status light**. | Choosing chime sounds |
+| **Video keypads** | Owners and co-owners get the wrong-PIN lockout settings (see below). Doors not paired with an opener can be renamed through an action. | Pairing doors |
 | **Gateways, hubs, remotes, wall controls and other devices** | A device-type sensor and any diagnostics MyQ reports. An opener's paired accessories can be managed through actions. | Controls, pairing, Wi-Fi setup |
 
-A garage door can't be operated while it is offline, monitor-only, locked out
-after wrong PIN attempts or reporting a work-light error, or (for a virtual door)
-while its sensor reports a fault. Opening and closing also need MyQ's unattended
-open and close permissions when the opener reports them. A thermostat can be
-controlled only while MyQ reports it as managed.
+A garage door can't be operated while it is offline, its position is unknown,
+it is monitor-only, locked out after wrong PIN attempts or reporting a work-light
+error, or (for a virtual door) while its sensor reports a fault. Opening and
+closing also need MyQ's unattended open and close permissions when the opener
+reports them. A thermostat or a lock can be controlled only while MyQ reports it
+as managed.
+
+When MyQ refuses a request and says why, the error shows MyQ's own explanation,
+as the app does.
 
 ### Diagnostic entities
 
@@ -53,9 +59,13 @@ These appear when MyQ reports the value:
   calibration problems, automatic-lock and door-sensor settings, and wrong-PIN
   lockout. A **Clear PIN lockout** button (disabled by default) is available to
   owners and co-owners while a lockout is active.
+- **Wrong-PIN lockout:** on keypads and locks that report it, owners and
+  co-owners get **Wrong-PIN lockout** (on or off), **Wrong-PIN attempts** (3, 5,
+  7 or 10) and **Wrong-PIN lockout time** (1 to 30 minutes).
 - **Firmware:** an update entity for locks, openers and cameras that report
   firmware versions. It shows that an update exists; installing is done in the
-  app. A camera's firmware entity uses Home Assistant's update icon rather than
+  app. For a camera with an update waiting, the update dialog shows MyQ's release
+  notes. A camera's firmware entity uses Home Assistant's update icon rather than
   the MyQ logo.
 - **Every device:** a **Device type** sensor, which also shows your account role
   and the device's linked camera, opener or gateway.
@@ -70,7 +80,15 @@ Door cycles and battery levels keep long-term statistics.
   with a camera, a door event also carries `recording`, the media ID of the clip
   the door started. While any Activity entity is enabled, each full poll reads
   one history page per account.
-- **Alert: …** switches turn each MyQ notification rule on or off.
+- **Alert: …** switches turn each MyQ notification rule on or off. A rule that
+  is one half of a linked pair, such as a camera rule tied to a door's, changes
+  together with the other half, on the other device, as in the app.
+- **Smart Secure**, for the account owner, turns the account's Smart Secure on or
+  off: cameras that see a person close doors, lock locks, sound a siren or turn
+  on a light during their schedules. It is set up in the MyQ app (it needs a
+  subscription) and appears on its first camera. Its attributes list the cameras
+  and actions, and when a snooze ends. Snoozing and schedules are
+  [actions](#actions).
 - **Accessory battery** sensors for an opener's remotes and keypads are disabled
   by default. They update every five minutes once the `get_accessories` action
   has run, and after a restart while one is enabled.
@@ -100,9 +118,11 @@ after MyQ no longer returns it.
 - **Polling.** Device state is read on the poll interval (60 seconds by
   default; 60–900 in the integration's options). Things the app reads only when
   you open a screen are read less often: camera details every 15 minutes, or
-  when the camera reports a change; opener settings, alert rules and account
-  roles every 30 minutes; the list of accounts every 6 hours. A change made from
-  Home Assistant re-reads what it changed straight away.
+  when the camera reports a change; opener settings, alert rules, account
+  roles, camera locations, Smart Secure and voice deterrent voices every 30
+  minutes; the account's feature flags every hour; the list of accounts every 6
+  hours. A change made from Home Assistant re-reads what it changed straight
+  away.
 - **After a command**, or while a poll shows a door or lock moving, that
   device's account is re-read every 5 seconds until the device reaches its
   target state, for up to 30 seconds (locks), 60 (openers and lamps), 90
@@ -422,8 +442,9 @@ by Home Assistant; they are not confirmations from the camera.
 Camera settings appear as switches, numbers and selects when the camera
 advertises them: microphone, motion detection and sensitivity, speaker and siren
 volume, image orientation, night vision, status LED, doorbell chime and chime
-type, PTZ auto tracking, wake on motion, power saver, and camera lights and
-their brightness. A sleeping camera is woken before a setting is changed.
+type, PTZ auto tracking, wake on motion, power saver, voice deterrent and its
+voice (chosen while it is on), and camera lights and their brightness. A sleeping
+camera is woken before a setting is changed.
 
 ### Two-way audio
 
@@ -545,8 +566,8 @@ retried. Actions that return data use Home Assistant's action responses.
 | Action | Use |
 | --- | --- |
 | `get_device_history` | One page of a device's activity, oldest first, with a value for the next page. Not for guests. |
-| `get_alerts` | The device's notification rules and whether each is on. |
-| `snooze_alerts`, `cancel_alert_snooze` | Snooze all of the account's MyQ notifications for 1 minute to 7 days, or end the snooze. Owners and co-owners. |
+| `get_alerts` | The device's notification rules, whether each is on, and when the account's camera motion snooze ends (`snoozed_until`, empty when none is active). |
+| `snooze_alerts`, `cancel_alert_snooze` | Snooze the motion notifications of all the account's cameras, with the app's choices (`two_hours`, `four_hours` or `until_morning`, which is 6:00 the next day in Home Assistant's time zone), or end the snooze. Owners and co-owners. |
 | `rename_device` | Rename a device in MyQ (1 to 24 characters). Owner only. |
 | `get_accessories` | List an opener's paired remotes and keypads, and start updating their battery sensors. |
 | `rename_accessory`, `remove_accessory`, `assign_accessory` | Manage a paired accessory. Assigning needs an existing guest who already has access to the opener. |
@@ -558,12 +579,16 @@ retried. Actions that return data use Home Assistant's action responses.
 | `get_schedules` | A camera feature's schedules and configuration IDs. |
 | `save_schedule`, `set_schedule_enabled`, `delete_schedule` | Manage camera feature schedules (floodlight, patrol, privacy, voice deterrence). Times are `HH:mm:00` and weekdays lowercase names. Leave out the configuration ID only to create a feature's first configuration. |
 | `get_thermostat_programs` | A thermostat's presets and schedules (read only). |
+| `get_smart_secure` | The account's Smart Secure configurations: on or off, cameras, actions, snooze and schedules, with their IDs. Owner only. |
+| `snooze_smart_secure`, `end_smart_secure_snooze` | Snooze Smart Secure for `two_hours` or `four_hours`, or end the snooze. Owner only. |
+| `save_smart_secure_schedule`, `delete_smart_secure_schedule` | Add, change or delete a Smart Secure schedule. Times are local `HH:MM:SS`; an end before the start runs into the next day, and `00:00:00` to `23:59:59` is all day. Deleting the last schedule turns Smart Secure off. Owner only. |
+| `get_keypad_doors`, `rename_keypad_door` | A video keypad's doors by button (1 to 9), and renaming a door that isn't paired with an opener (1 to 24 characters). Renaming is for the owner only. |
 | `validate_session` | Check that the session works; see below. |
 
 Use the IDs returned by the matching `get_*` action. Many of these have
 entities too: the **Disable remotes**, **Auto relock**, **Automatic lock delay**
-and **Door sensor** controls, **Alert** switches and the **Clear PIN lockout**
-button.
+and **Door sensor** controls, **Alert** and **Smart Secure** switches and the
+**Clear PIN lockout** button.
 
 ### PIN file
 
@@ -590,7 +615,8 @@ and roles, never credentials or identifiers, and it never operates a device.
 ### Not available
 
 Device pairing and setup, inviting guests and changing roles, firmware
-installation and Bluetooth-only lock operations are done in the MyQ app.
+installation, Bluetooth-only lock operations, setting up Smart Secure, and
+creating or deleting notification rules are done in the MyQ app.
 
 ## Diagnostics and privacy
 
@@ -602,7 +628,7 @@ installation and Bluetooth-only lock operations are done in the MyQ app.
   mode the integration does not recognise is shown as the camera sent it), its
   speaker capabilities (talkback, codecs, stored sounds, and whether it has a
   Speaker), the result of the last live-video wake-up, the account's live-video
-  feature flags, a camera's listed picture sizes and its own picture settings,
+  feature flags and the device list's version, a camera's listed picture sizes and its own picture settings,
   which video and audio modes a TC camera tried and which ones it used, the
   picture settings it was asked for, which way its video comes and how many video packets went missing or
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took

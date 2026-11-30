@@ -227,9 +227,25 @@ class Device:
             and self._flag_allows("is_unattended_" + action + "_allowed")
         )
 
+    @property
+    def door_state_known(self) -> bool:
+        """GarageDoorDevice.y1: a door whose state is missing, empty or unrecognised
+        (UNKNOWN or NOT_INITIALIZED) is not sent a command. ``moving`` is known."""
+        state = self.state.get("door_state")
+        return isinstance(state, str) and state.lower() in {
+            "open",
+            "closed",
+            "opening",
+            "closing",
+            "stopped",
+            "moving",
+        }
+
     def validate_command(self, action: str) -> None:
         if not self.online:
             raise CommandRejected("Device is offline or its connectivity is unknown")
+        if self.is_door and not self.door_state_known:
+            raise CommandRejected("The door's position is unknown")
         if self.is_door and self.can_move(action):
             return
         raise CommandRejected(self.control_blocked() or "MyQ device does not permit this action")

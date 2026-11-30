@@ -82,6 +82,22 @@ def isolate_optional_settings_reads(request, monkeypatch):
             AsyncMock(return_value=()),
         )
         monkeypatch.setattr(
+            "custom_components.myq.api.alerts.Alerts.snoozed_until",
+            AsyncMock(return_value=None),
+        )
+        monkeypatch.setattr(
+            "custom_components.myq.api.device_options.DeviceOptions.camera_location",
+            AsyncMock(side_effect=CannotConnect("Not read in this test")),
+        )
+        monkeypatch.setattr(
+            "custom_components.myq.api.smart_secure.SmartSecureApi.configurations",
+            AsyncMock(return_value=()),
+        )
+        monkeypatch.setattr(
+            "custom_components.myq.api.camera_settings.CameraSettings.voices",
+            AsyncMock(side_effect=CannotConnect("Not read in this test")),
+        )
+        monkeypatch.setattr(
             "custom_components.myq.api.history.History.read",
             AsyncMock(return_value=HistoryPage(())),
         )

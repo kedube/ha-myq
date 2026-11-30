@@ -65,6 +65,9 @@ def can_control(device: Device) -> bool:
         # Device.X0 uses A1, whose default is true.
         and device.state.get("is_unattended_close_allowed", True) is True
         and lock_state(device) in ("locked", "unlocked")
+        # An unmanaged lock opens the app's "unmanaged lock" screen instead of a
+        # command (home/data/f.f); missing or null means managed.
+        and device.state.get("is_managed") in (None, True)
     )
 
 

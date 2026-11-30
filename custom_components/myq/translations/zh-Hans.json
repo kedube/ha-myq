@@ -133,6 +133,19 @@
         "camera": "保留摄像头自身的设置",
         "fixed": "画质 3，每秒 20 帧（早期版本）"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 小时",
+        "four_hours": "4 小时",
+        "until_morning": "直到明天 6:00"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 小时",
+        "four_hours": "4 小时"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "解除 PIN 锁定"
+      },
+      "calibrate_lock": {
+        "name": "校准门锁"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "警笛音量"
+      },
+      "temperature_alert_lower": {
+        "name": "温度警报下限"
+      },
+      "temperature_alert_upper": {
+        "name": "温度警报上限"
+      },
+      "chime_volume": {
+        "name": "门铃音量"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "机械式",
           "digital": "数字式"
+        }
+      },
+      "temperature_unit": {
+        "name": "温度单位",
+        "state": {
+          "celsius": "摄氏度",
+          "fahrenheit": "华氏度"
+        }
+      },
+      "camera_location": {
+        "name": "位置",
+        "state": {
+          "inside_garage": "车库内",
+          "front_door": "前门",
+          "back_door": "后门",
+          "living_room": "客厅",
+          "bedroom": "卧室",
+          "basement": "地下室",
+          "other": "其他"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "语音威慑声音"
+      },
+      "pin_lockout_attempts": {
+        "name": "错误 PIN 尝试次数"
+      },
+      "pin_lockout_duration": {
+        "name": "错误 PIN 锁定时长",
+        "state": {
+          "60": "1 分钟",
+          "120": "2 分钟",
+          "180": "3 分钟",
+          "240": "4 分钟",
+          "300": "5 分钟",
+          "600": "10 分钟",
+          "900": "15 分钟",
+          "1800": "30 分钟"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "警报：{rule}"
+      },
+      "temperature_alert": {
+        "name": "温度警报"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "状态灯"
+      },
+      "pin_lockout": {
+        "name": "错误 PIN 锁定"
+      },
+      "voice_deterrent": {
+        "name": "语音威慑"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "此配置条目由 Home Assistant 以前的 MyQ 集成创建，无法使用。请将其删除，然后重新添加 MyQ。"
+    },
+    "service_refused": {
+      "message": "MyQ 拒绝了请求：{detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "获取警报",
-      "description": "返回设备的 MyQ 通知规则及每条规则是否已启用。需要 Home Assistant 管理员权限。",
+      "description": "返回设备的 MyQ 通知规则、每条规则是否启用，以及账户的摄像头移动通知暂停何时结束。 需要 Home Assistant 管理员权限。",
       "fields": {
         "device_id": {
           "name": "设备",
@@ -943,21 +1024,21 @@
     },
     "snooze_alerts": {
       "name": "暂停警报",
-      "description": "将设备所属账户的所有 MyQ 通知暂停指定的分钟数。需要 Home Assistant 管理员权限。",
+      "description": "暂停设备所属账户中所有摄像头的移动通知，选项与 MyQ 应用相同：2 小时、4 小时或直到明天 6:00。所有者和共同所有者。 需要 Home Assistant 管理员权限。",
       "fields": {
         "device_id": {
           "name": "设备",
           "description": "当前已注册的 MyQ 设备。"
         },
-        "minutes": {
-          "name": "分钟",
-          "description": "暂停时长，1 分钟至 7 天。"
+        "duration": {
+          "name": "时长",
+          "description": "暂停的时长。"
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "取消警报暂停",
-      "description": "结束设备所属账户当前生效的 MyQ 通知暂停。需要 Home Assistant 管理员权限。",
+      "description": "结束设备所属账户的摄像头移动通知暂停。 需要 Home Assistant 管理员权限。",
       "fields": {
         "device_id": {
           "name": "设备",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "设备",
           "description": "当前已注册的 MyQ 设备。"
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "获取键盘门",
+      "description": "返回视频键盘的门：每扇门对应的按键、名称，以及是否已与开门器配对。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "重命名键盘门",
+      "description": "重命名未与开门器配对的视频键盘门；已配对的门使用开门器的名称。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        },
+        "door_number": {
+          "name": "门编号",
+          "description": "门对应的键盘按键，1 到 9。"
+        },
+        "name": {
+          "name": "名称",
+          "description": "1 到 24 个字符。"
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "获取 Smart Secure",
+      "description": "返回账户的 Smart Secure 配置：每项是否开启、其摄像头和操作、暂停状态及计划。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "暂停 Smart Secure",
+      "description": "与 MyQ 应用相同，将 Smart Secure 配置暂停 2 或 4 小时。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        },
+        "configuration_id": {
+          "name": "配置 ID",
+          "description": "来自“获取 Smart Secure”。"
+        },
+        "duration": {
+          "name": "时长",
+          "description": "暂停的时长。"
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "结束 Smart Secure 暂停",
+      "description": "结束 Smart Secure 配置的暂停。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        },
+        "configuration_id": {
+          "name": "配置 ID",
+          "description": "来自“获取 Smart Secure”。"
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "保存 Smart Secure 计划",
+      "description": "向 Smart Secure 配置添加计划或修改计划。结束时间早于开始时间时持续到次日；00:00:00 到 23:59:59 为全天。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        },
+        "configuration_id": {
+          "name": "配置 ID",
+          "description": "来自“获取 Smart Secure”。"
+        },
+        "schedule_id": {
+          "name": "计划 ID",
+          "description": "添加计划时省略。"
+        },
+        "label": {
+          "name": "标签",
+          "description": "1 到 64 个字符。"
+        },
+        "days": {
+          "name": "星期",
+          "description": "按现有配置时区计算的星期几。"
+        },
+        "start_time": {
+          "name": "开始时间",
+          "description": "本地时间，HH:MM:SS。"
+        },
+        "end_time": {
+          "name": "结束时间",
+          "description": "本地时间，HH:MM:SS。"
+        },
+        "enabled": {
+          "name": "启用",
+          "description": "计划是否开启。"
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "删除 Smart Secure 计划",
+      "description": "从 Smart Secure 配置中删除计划。如 MyQ 应用所警告，删除最后一个计划会关闭 Smart Secure。 仅限账户所有者。 需要 Home Assistant 管理员权限。",
+      "fields": {
+        "device_id": {
+          "name": "设备",
+          "description": "当前已注册的 MyQ 设备。"
+        },
+        "configuration_id": {
+          "name": "配置 ID",
+          "description": "来自“获取 Smart Secure”。"
+        },
+        "schedule_id": {
+          "name": "计划 ID",
+          "description": "现有计划的 ID；添加计划时请省略。"
         }
       }
     }

@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections.abc import Awaitable, Callable
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, TypeGuard
 from urllib.parse import quote
@@ -90,6 +91,56 @@ def limits(device: Device | None, kind: str) -> tuple[float, float] | None:
     return low, high
 
 
+# The Temperature Configuration screen (x60/g0, y60/p, s60/o): an alert band whose ends
+# stay this far apart, within the set points' overall range (or these defaults), and
+# that starts from these values when the thermostat reports none.
+BAND_GAP = {"celsius": Decimal(6), "fahrenheit": Decimal(12)}
+BAND_RANGE = {"celsius": (12.78, 32.22), "fahrenheit": (45.0, 85.0)}
+BAND_START = {
+    "celsius": (Decimal("15.6"), Decimal("29.6")),
+    "fahrenheit": (Decimal(65), Decimal(85)),
+}
+# g01/n: the band's unit is sent as a letter.
+BAND_UNIT = {"celsius": "C", "fahrenheit": "F"}
+
+
+def band_range(device: Device | None) -> tuple[float, float] | None:
+    """The alert band's range: the lowest and highest of the four set-point limits."""
+    if device is None or (temperature_unit := unit(device)) is None:
+        return None
+    values = [
+        reading
+        for edge in ("min", "max")
+        for kind in ("heating", "cooling")
+        if (
+            reading := number(
+                device.specifications.get(f"{edge}_{kind}_set_point_{temperature_unit}")
+            )
+        )
+        is not None
+    ]
+    if not values:
+        return BAND_RANGE[temperature_unit]
+    low, high = min(values), max(values)
+    return (low, high) if low < high else BAND_RANGE[temperature_unit]
+
+
+def alert_band(device: Device | None) -> tuple[bool, float | None, float | None]:
+    """(enabled, lower, upper) in the thermostat's unit, as x60/g0 reads them.
+
+    A missing ``enabled`` is off; the ends count only when both are above 0.
+    """
+    value = device.specifications.get("temperature_threshold") if device else None
+    temperature_unit = unit(device)
+    if not isinstance(value, dict) or temperature_unit is None:
+        return False, None, None
+    lower = number(value.get(f"lower_limit_{temperature_unit}"))
+    upper = number(value.get(f"upper_limit_{temperature_unit}"))
+    if lower is None or upper is None or lower <= 0 or upper <= 0:
+        lower = upper = None
+    return value.get("enabled") is True, lower, upper
+
+
 def threshold(device: Device | None) -> dict[str, Any] | None:
     """The alert band shown on the app's Temperature Configuration screen."""
     value = device.specifications.get("temperature_threshold") if device else None
@@ -154,8 +205,14 @@ def _within(device: Device, kind: str, value: Decimal) -> bool:
 
 
 class Thermostats:
-    def __init__(self, client: Client) -> None:
+    def __init__(
+        self,
+        client: Client,
+        require_owner: Callable[[str], Awaitable[Any]] | None = None,
+    ) -> None:
         self.client = client
+        # The settings screen is the account owner's (t60/f0); this checks it afresh.
+        self._require_owner = require_owner
         self._sent: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def settings(self, device: Device) -> dict[str, Any]:
@@ -287,6 +344,104 @@ class Thermostats:
         if mode not in modes(device):
             raise CommandRejected("Thermostat mode is not known")
         await self._write(device, mode, fan=fan)
+
+    def _settings_path(self, device: Device) -> str:
+        return (
+            f"/api/v1.0/accounts/{quote(device.account_id, safe='')}/devices/thermostats/"
+            f"{quote(device.serial, safe='')}"
+        )
+
+    async def _owner(self, device: Device | None) -> Device:
+        if not can_control(device):
+            raise CommandRejected("Thermostat settings are unavailable")
+        if self._require_owner is not None:
+            await self._require_owner(device.account_id)
+        return device
+
+    async def set_unit(self, device: Device | None, temperature_unit: str) -> None:
+        """The thermostat's own unit: PUT .../settings with device_temperature_unit."""
+        if temperature_unit not in UNITS:
+            raise CommandRejected("Choose Celsius or Fahrenheit")
+        device = await self._owner(device)
+        await self.client.device_mutation(
+            device,
+            "PUT",
+            PARTNER_DEVICES,
+            self._settings_path(device) + "/settings",
+            json={"name": "device_temperature_unit", "value": temperature_unit},
+        )
+        # Targets just sent were in the other unit.
+        self._sent.pop(device.key, None)
+
+    async def set_alert_band(
+        self,
+        device: Device | None,
+        *,
+        enabled: bool | None = None,
+        lower: float | None = None,
+        upper: float | None = None,
+    ) -> None:
+        """Turn the temperature alert on or off, or move one or both of its ends.
+
+        As the app's sliders: an end moved too close to the other pushes it along,
+        both stay within band_range, and values are rounded as targets are.
+        """
+        device = await self._owner(device)
+        temperature_unit = unit(device)
+        bounds = band_range(device)
+        assert temperature_unit is not None and bounds is not None  # can_control checked it
+        current, low, high = alert_band(device)
+        enabled = current if enabled is None else enabled
+        if type(enabled) is not bool:
+            raise CommandRejected("The temperature alert must be on or off")
+        if not enabled:
+            if lower is not None or upper is not None:
+                raise CommandRejected("Turn the temperature alert on to set its range")
+            body: dict[str, Any] = {"enabled": False}
+        else:
+            for supplied in (lower, upper):
+                if supplied is not None and _rounded(supplied, temperature_unit) is None:
+                    raise CommandRejected("Temperature is not a number")
+            start_low, start_high = BAND_START[temperature_unit]
+            new_low = _rounded(lower if lower is not None else low, temperature_unit)
+            new_high = _rounded(upper if upper is not None else high, temperature_unit)
+            if new_low is None and new_high is None:
+                # y60/p: no band yet starts at 65-85 °F (15.6-29.6 °C), the high end no
+                # higher than the highest heating target, the low end no lower than the
+                # lowest cooling target.
+                heat_max = _rounded(
+                    device.specifications.get(f"max_heating_set_point_{temperature_unit}"),
+                    temperature_unit,
+                )
+                cool_min = _rounded(
+                    device.specifications.get(f"min_cooling_set_point_{temperature_unit}"),
+                    temperature_unit,
+                )
+                new_low = start_low if cool_min is None else max(start_low, cool_min)
+                new_high = start_high if heat_max is None else min(start_high, heat_max)
+            gap = BAND_GAP[temperature_unit]
+            if new_low is None:
+                new_low = new_high - gap  # type: ignore[operator]
+            if new_high is None:
+                new_high = new_low + gap
+            if new_high - new_low < gap:
+                if lower is not None and upper is not None:
+                    raise CommandRejected("The alert's low and high temperatures are too close")
+                if upper is not None:
+                    new_low = new_high - gap
+                else:
+                    new_high = new_low + gap
+            if not (bounds[0] <= float(new_low) and float(new_high) <= bounds[1]):
+                raise CommandRejected("Temperature is outside the thermostat's range")
+            body = {
+                "lower_limit": float(new_low),
+                "upper_limit": float(new_high),
+                "temperature_unit": BAND_UNIT[temperature_unit],
+                "enabled": True,
+            }
+        await self.client.device_mutation(
+            device, "POST", PARTNER_DEVICES, self._settings_path(device) + "/threshold", json=body
+        )
 
 
 def _program_value(value: Any) -> Any:

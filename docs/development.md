@@ -160,7 +160,7 @@ The client in `api/`:
 | Sign-in and sessions | `auth.py` (hosted pages), `oauth.py` (PKCE), `tokens.py` (exchange, renewal, revocation), `firebase.py` and `app_check.py` (App Check) |
 | Transport | `http.py`, `android_http.py` (routes each request), `curl_http.py` and `android_tls.py` (native requests with Android's TLS profile, hosted sign-in pages with Chrome's), `backoff.py` |
 | Accounts and devices | `client.py` (discovery and commands), `models.py`, `garage.py`, `locks.py`, `climate.py`, `account_access.py`, `associations.py` |
-| Management | `management.py`, `alerts.py`, `history.py` |
+| Management | `management.py`, `alerts.py`, `history.py`, `smart_secure.py`, `device_options.py` (camera location, Wi-Fi chimes, wrong-PIN lockout settings, lock calibration, video keypad doors) |
 | Cameras | `video.py` (REST, snapshots, wake-up), `camera_settings.py`, `camera_commands.py`, `recordings.py` |
 | Tend signaling | `tend.py` (Cxnet framing and the mode-12 session), `status.py` (the account's status connection, which TC live video also runs over), `live_controls.py` |
 | TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_quality.py` (the picture each camera is asked for, and its quality steps), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback, live talk and stored sounds) |

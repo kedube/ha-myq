@@ -133,6 +133,19 @@
         "camera": "Zachowaj własne ustawienia kamery",
         "fixed": "Jakość 3 przy 20 klatkach na sekundę (wcześniejsze wersje)"
       }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 godziny",
+        "four_hours": "4 godziny",
+        "until_morning": "Do jutra do 6:00"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 godziny",
+        "four_hours": "4 godziny"
+      }
     }
   },
   "entity": {
@@ -240,6 +253,9 @@
       },
       "clear_pin_lockout": {
         "name": "Zdejmij blokadę PIN"
+      },
+      "calibrate_lock": {
+        "name": "Kalibruj zamek"
       }
     },
     "camera": {
@@ -313,6 +329,15 @@
       },
       "siren_volume": {
         "name": "Głośność syreny"
+      },
+      "temperature_alert_lower": {
+        "name": "Alert temperatury – dolny próg"
+      },
+      "temperature_alert_upper": {
+        "name": "Alert temperatury – górny próg"
+      },
+      "chime_volume": {
+        "name": "Głośność dzwonka"
       }
     },
     "select": {
@@ -376,6 +401,44 @@
         "state": {
           "mechanical": "Mechaniczny",
           "digital": "Cyfrowy"
+        }
+      },
+      "temperature_unit": {
+        "name": "Jednostka temperatury",
+        "state": {
+          "celsius": "Celsjusz",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Lokalizacja",
+        "state": {
+          "inside_garage": "W garażu",
+          "front_door": "Drzwi frontowe",
+          "back_door": "Drzwi tylne",
+          "living_room": "Salon",
+          "bedroom": "Sypialnia",
+          "basement": "Piwnica",
+          "other": "Inne"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Głos odstraszania głosowego"
+      },
+      "pin_lockout_attempts": {
+        "name": "Próby błędnego PIN-u"
+      },
+      "pin_lockout_duration": {
+        "name": "Czas blokady po błędnym PIN-ie",
+        "state": {
+          "60": "1 minuta",
+          "120": "2 minuty",
+          "180": "3 minuty",
+          "240": "4 minuty",
+          "300": "5 minut",
+          "600": "10 minut",
+          "900": "15 minut",
+          "1800": "30 minut"
         }
       }
     },
@@ -516,6 +579,21 @@
       },
       "alert_rule": {
         "name": "Alert: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Alert temperatury"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Lampka stanu"
+      },
+      "pin_lockout": {
+        "name": "Blokada po błędnym PIN-ie"
+      },
+      "voice_deterrent": {
+        "name": "Odstraszanie głosowe"
       }
     },
     "update": {
@@ -584,6 +662,9 @@
     },
     "legacy_entry": {
       "message": "Ten wpis konfiguracji utworzyła dawna integracja MyQ w Home Assistant i nie można go użyć. Usuń go, a następnie dodaj MyQ ponownie."
+    },
+    "service_refused": {
+      "message": "MyQ odrzucił żądanie: {detail}"
     }
   },
   "services": {
@@ -933,7 +1014,7 @@
     },
     "get_alerts": {
       "name": "Pobierz alerty",
-      "description": "Zwraca reguły powiadomień MyQ dla urządzenia i informację, czy każda z nich jest włączona. Wymaga uprawnień administratora Home Assistant.",
+      "description": "Zwraca reguły powiadomień MyQ urządzenia, informację, czy każda jest włączona, oraz kiedy kończy się wstrzymanie powiadomień o ruchu z kamer na koncie. Wymaga administratora Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Urządzenie",
@@ -942,22 +1023,22 @@
       }
     },
     "snooze_alerts": {
-      "name": "Wycisz alerty",
-      "description": "Wycisza wszystkie powiadomienia MyQ dla konta urządzenia na określoną liczbę minut. Wymaga uprawnień administratora Home Assistant.",
+      "name": "Wstrzymaj alerty",
+      "description": "Wstrzymuje powiadomienia o ruchu ze wszystkich kamer na koncie urządzenia, z wyborem jak w aplikacji MyQ: 2 godziny, 4 godziny lub do jutra do 6:00. Właściciele i współwłaściciele. Wymaga administratora Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Urządzenie",
           "description": "Obecnie zarejestrowane urządzenie MyQ."
         },
-        "minutes": {
-          "name": "Minuty",
-          "description": "Czas wyciszenia, od 1 minuty do 7 dni."
+        "duration": {
+          "name": "Czas trwania",
+          "description": "Jak długo trwa wstrzymanie."
         }
       }
     },
     "cancel_alert_snooze": {
       "name": "Anuluj wyciszenie alertów",
-      "description": "Kończy aktywne wyciszenie powiadomień MyQ dla konta urządzenia. Wymaga uprawnień administratora Home Assistant.",
+      "description": "Kończy wstrzymanie powiadomień o ruchu z kamer na koncie urządzenia. Wymaga administratora Home Assistant.",
       "fields": {
         "device_id": {
           "name": "Urządzenie",
@@ -972,6 +1053,132 @@
         "device_id": {
           "name": "Urządzenie",
           "description": "Obecnie zarejestrowane urządzenie MyQ."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Pobierz drzwi klawiatury",
+      "description": "Zwraca drzwi klawiatury wideo: przycisk każdych drzwi, ich nazwę i informację, czy są sparowane z napędem. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Zmień nazwę drzwi klawiatury",
+      "description": "Zmienia nazwę drzwi klawiatury wideo, które nie są sparowane z napędem; sparowane drzwi mają nazwę napędu. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        },
+        "door_number": {
+          "name": "Numer drzwi",
+          "description": "Przycisk klawiatury dla drzwi, od 1 do 9."
+        },
+        "name": {
+          "name": "Nazwa",
+          "description": "Od 1 do 24 znaków."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Pobierz Smart Secure",
+      "description": "Zwraca konfiguracje Smart Secure konta: czy każda jest włączona, jej kamery i działania, wstrzymanie i harmonogramy. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Wstrzymaj Smart Secure",
+      "description": "Wstrzymuje konfigurację Smart Secure na 2 lub 4 godziny, jak aplikacja MyQ. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        },
+        "configuration_id": {
+          "name": "Identyfikator konfiguracji",
+          "description": "Z akcji Pobierz Smart Secure."
+        },
+        "duration": {
+          "name": "Czas trwania",
+          "description": "Jak długo trwa wstrzymanie."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Zakończ wstrzymanie Smart Secure",
+      "description": "Kończy wstrzymanie konfiguracji Smart Secure. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        },
+        "configuration_id": {
+          "name": "Identyfikator konfiguracji",
+          "description": "Z akcji Pobierz Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Zapisz harmonogram Smart Secure",
+      "description": "Dodaje harmonogram do konfiguracji Smart Secure lub zmienia istniejący. Koniec przed początkiem trwa do następnego dnia; od 00:00:00 do 23:59:59 to cały dzień. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        },
+        "configuration_id": {
+          "name": "Identyfikator konfiguracji",
+          "description": "Z akcji Pobierz Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Identyfikator harmonogramu",
+          "description": "Pomiń, aby dodać harmonogram."
+        },
+        "label": {
+          "name": "Etykieta",
+          "description": "Od 1 do 64 znaków."
+        },
+        "days": {
+          "name": "Dni",
+          "description": "Dni tygodnia w strefie czasowej istniejącej konfiguracji."
+        },
+        "start_time": {
+          "name": "Godzina rozpoczęcia",
+          "description": "Czas lokalny, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Godzina zakończenia",
+          "description": "Czas lokalny, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Włączone",
+          "description": "Czy harmonogram jest włączony."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Usuń harmonogram Smart Secure",
+      "description": "Usuwa harmonogram z konfiguracji Smart Secure. Usunięcie ostatniego harmonogramu wyłącza Smart Secure, o czym ostrzega aplikacja MyQ. Tylko właściciel konta. Wymaga administratora Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Urządzenie",
+          "description": "Obecnie zarejestrowane urządzenie MyQ."
+        },
+        "configuration_id": {
+          "name": "Identyfikator konfiguracji",
+          "description": "Z akcji Pobierz Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Identyfikator harmonogramu",
+          "description": "Identyfikator istniejącego harmonogramu; pomiń przy dodawaniu harmonogramu."
         }
       }
     }

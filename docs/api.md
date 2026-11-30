@@ -30,16 +30,18 @@ one service; the same path on another host does not work.
 | Profiles | `profiles.myq-cloud.com` | The signed-in profile |
 | Accounts | `accounts.myq-cloud.com` | Accounts and account roles |
 | Devices | `devices.myq-cloud.com` | Device list, renaming other devices |
-| Device actions | `devices-action.myq-cloud.com` | Doors, gates, Wi-Fi locks, thermostats, Wi-Fi lock settings |
-| Openers | `account-devices-gdo.myq-cloud.com` | Opener settings, lock mode, accessories, renaming openers |
+| Device actions | `devices-action.myq-cloud.com` | Wi-Fi locks, thermostats, Wi-Fi lock settings and calibration, Wi-Fi chimes |
+| Openers | `account-devices-gdo.myq-cloud.com` | Doors and gates, opener settings, lock mode, accessories, renaming openers, video keypad doors |
+| Video keypads | `account-devices-vkp.myq-cloud.com` | Renaming video keypad doors |
+| Cameras | `devices-camera.myq-cloud.com` | Camera location |
 | Lamps | `account-devices-lamp.myq-cloud.com` | Lamp on/off, renaming lamps |
 | Locks | `devices-locks.myq-cloud.com` | Gateway locks, auto relock, lock PINs |
 | Gateways | `gateways.myq-cloud.com` | Renaming gateways and hubs |
-| Credentials | `residential-credentials.myq-cloud.com` | Keypad PIN lockout reset |
-| Partner devices | `myq-partner-devices.myq-cloud.com` | Thermostat presets and schedules |
+| Credentials | `residential-credentials.myq-cloud.com` | Keypad PIN lockout reset and settings |
+| Partner devices | `myq-partner-devices.myq-cloud.com` | Thermostat unit, alert band, presets and schedules |
 | Guest access | `guestaccess.myq-cloud.com` | Guests and their device access |
 | Alerts | `alerts.myq-cloud.com` | Notification rules and snooze |
-| Workflows | `workflows.myq-cloud.com` | Camera feature schedules |
+| Workflows | `workflows.myq-cloud.com` | Camera feature schedules, Smart Secure |
 | Account history | `accounthistory.myq-cloud.com` | Device activity history |
 | Camera REST (Tend) | `media.hubs.tend-us.tendplatform.com` | Camera details, settings, images, wake-up, recordings |
 | Recorded media | `events-media.prod.video.myq.com` | Recording playlists and segments (also served from Tend hosts) |
@@ -81,6 +83,10 @@ are `/api/v6.1/...`. Use the routes exactly as given here.
 - A 401 whose body `code` is `401.102` or `401`, or that has no code, means the
   access token was refused: renew it and send the request once more. A 401 with
   any other code, or a second 401, fails that request.
+- Other refusals usually carry a JSON body with `code` and `description`. The
+  app shows the description followed by the sub-code, which is the code after
+  its first four characters (`400.302` shows `302`), unless the description
+  already contains it.
 - A 429 carries `Retry-After`; nothing should be sent to that service until it
   has passed.
 - On the sign-in pages, a 429 HTML page with `cf-mitigated: challenge` is a
@@ -284,35 +290,44 @@ lists but never reads them: every screen is gated on the role. The user owns an
 account when its `created_by` is their `user_id`, even if account access cannot
 be read.
 
+The app's Smart Secure screens check no role of their own; the integration
+offers Smart Secure to the account owner.
+
 | Operation | Roles the app allows |
 | --- | --- |
 | Live view, camera controls, recordings, alert rules | Every role |
 | Alert snooze | Owner, co-owner |
 | Device history, guest list, gateway lock PINs | Every role except guest |
-| Wi-Fi lock auto lock and door sensor, keypad lockout reset | Owner, co-owner |
-| Opener settings, lock mode, renaming, accessories, auto relock, camera settings and schedules, guest changes | Owner |
+| Wi-Fi lock auto lock, door sensor and calibration, keypad lockout reset and settings | Owner, co-owner |
+| Opener settings, lock mode, renaming, accessories, auto relock, camera settings, location and schedules, thermostat unit and alert band, Wi-Fi chime settings, guest changes | Owner |
 
 ### Feature flags
 
 `GET profiles /api/v6.0/my/features` lists the features MyQ has enabled for the
-user: `{"features": [{"feature_id": "<flag>"}, …]}`. Three change how live
-video starts:
+user: `{"features": [{"feature_id": "<flag>"}, …]}`. The app also takes flags
+from its remote configuration, which the integration cannot read. These change
+what the integration does:
 
 | Flag | Effect |
 | --- | --- |
 | `enable_vmw_wakeup` | Tend's video service wakes a sleeping camera, through the video request's `wakeup` field, instead of the wake-up request (see [Live video](#live-video)) |
 | `enable_connection_mode_override` | Video modes MyQ lists as failing for a camera are skipped (see [Mode 9](#mode-9-tc-cameras)) |
 | `enable_new_live_stream_connection_flow` | Changes the app's mode order for some cameras; the integration does not act on it |
+| `enable_new_lock_integration`, `enable_third_party_devices`, `enable_builder_program` | Choose the device list's version (see [Device list](#device-list)) |
 
-The integration reads the list when live video starts, at most once an hour (a
-failed read is retried after five minutes, keeping the flags read before).
+The integration reads the list on its full polls and when live video starts, at
+most once an hour (a failed read is retried after five minutes, keeping the flags
+read before).
 
 ## Devices
 
 ### Device list
 
 `GET devices /api/v6.0/Accounts/{account}/Devices` returns `items`, `count` and
-`href` for one account. There is no paging. Each item has:
+`href` for one account. There is no paging. The version follows the account's
+feature flags: `v6.2` with `enable_third_party_devices` or
+`enable_builder_program`, `v6.1` with `enable_new_lock_integration`, otherwise
+`v6.0`. Every version has the same layout. Each item has:
 
 | Field | Meaning |
 | --- | --- |
@@ -360,23 +375,32 @@ A camera built into an opener or a lock is a separate device record of its own.
 | `sensor_comm_error`, `number_of_learned_dps_devices` | A virtual door's sensor fault |
 | `bluetooth_connectability` | Gateway locks: `remote` or `busy` can be reached through the gateway; `local` is Bluetooth only |
 | `in_vacation_mode` | Opener lock mode (remotes disabled) |
+| `is_managed` | Locks and thermostats: missing means true; false means the device is no longer managed through MyQ |
+| `orientation` | Wi-Fi locks: `lefthand`, `righthand`, `unknown` or `calibrationfailure`; case varies |
+| `failed_credential_lockout_enabled`, `_frequency`, `_duration_seconds` | Wrong-PIN lockout settings; the last two default to 5 and 180 |
+| `sound_enabled`, `led_enabled`, `volume` | Wi-Fi chimes |
 
 ## Commands
 
 ### Doors and gates
 
 ```text
-PUT https://devices-action.myq-cloud.com/api/v1.0/accounts/{account}/devices/{serial}
-
-{"action": "open", "trigger": "myq_an", "device_family": "garagedoor"}
+PUT https://account-devices-gdo.myq-cloud.com/api/v6.0/accounts/{account}/door_openers/{serial}/open
+PUT https://account-devices-gdo.myq-cloud.com/api/v6.0/accounts/{account}/door_openers/{serial}/close
 ```
 
-`close` is the only other action; there is no stop or position command. The
-app refuses a command when the door is offline, monitor-only, locked out after
-wrong PINs, reports an unpaired work light, or (for a virtual door) reports a
-sensor fault. Closing needs `is_unattended_close_allowed`; the integration
-applies the same rule to opening with `is_unattended_open_allowed`. Missing
-flags mean allowed.
+No body; any 2xx is accepted. The app sends these for every kind of door.
+There is no stop or position command. Android Auto sends the same commands
+another way, as `PUT devices-action /api/v1.0/accounts/{account}/devices/{serial}`
+with `{"action": "open", "trigger": "myq_vehicle_projection_an", "device_family": "garagedoor"}`
+(`myq_geofence_an` for its automatic opening).
+
+The app refuses a command when the door is offline, its `door_state` is
+missing, empty or unrecognised (`moving` counts as known), it is monitor-only,
+locked out after wrong PINs, reports an unpaired work light, or (for a virtual
+door) reports a sensor fault. Closing needs `is_unattended_close_allowed`; the
+integration applies the same rule to opening with `is_unattended_open_allowed`.
+Missing flags mean allowed.
 
 ### Lamps
 
@@ -396,10 +420,17 @@ opener's work light.
 | Gateway-connected locks | `POST devices-locks /api/v6.0/accounts/{account}/devices/locks/{serial}/lock?requestRemote=true` (or `/unlock`), no body |
 
 A lock command needs a settled `locked` or `unlocked` state, no monitor-only
-mode, no keypad lockout, no work-light error, and
-`is_unattended_close_allowed` (missing means allowed). A gateway lock also needs
-a gateway and a `bluetooth_connectability` of `remote` or `busy`. A lock with
-neither route is Bluetooth only and cannot be controlled through the cloud.
+mode, no keypad lockout, no work-light error, `is_managed` (missing means true)
+and `is_unattended_close_allowed` (missing means allowed). A gateway lock also
+needs a gateway and a `bluetooth_connectability` of `remote` or `busy`. A lock
+with neither route is Bluetooth only and cannot be controlled through the cloud.
+
+A Wi-Fi lock whose `orientation` is `unknown` or `calibrationfailure` has not
+found which way its bolt turns. The app then offers self-calibration:
+`PUT devices-action /api/v1.0/accounts/{account}/devices/{serial}` with
+`{"action": "ExecuteSelfCalibration"}`. The bolt moves; the lock is calibrated
+once it reports `lefthand` or `righthand`, which the app checks up to five times,
+two seconds apart.
 
 ### Thermostats
 
@@ -423,6 +454,26 @@ A thermostat change is one action on the device action route:
 - A thermostat is controllable only while `is_managed` is true (missing means
   true).
 
+The Temperature Configuration screen, for the account owner, sets the
+thermostat's own unit and an alert band on `myq-partner-devices`, under
+`/api/v1.0/accounts/{account}/devices/thermostats/{serial}`:
+
+| Setting | Request |
+| --- | --- |
+| Unit | `PUT /settings` with `{"name": "device_temperature_unit", "value": "celsius"}` (or `"fahrenheit"`) |
+| Alert band on | `POST /threshold` with `{"lower_limit": 60.0, "upper_limit": 80.0, "temperature_unit": "F", "enabled": true}` |
+| Alert band off | `POST /threshold` with `{"enabled": false}` |
+
+The band is read from `specifications.temperature_threshold`
+(`lower_limit_fahrenheit`, `upper_limit_celsius` and so on, with `enabled`; a
+missing `enabled` is off, and the ends count only when both are above 0). Its
+unit is `F` or `C`, the thermostat's own. Values are rounded as targets are. In
+the app the ends stay at least 12 °F or 6 °C apart, moving one pushes the
+other, and both stay between the lowest and highest set-point limits (45–85 °F
+or 12.78–32.22 °C without them). A band turned on for the first time starts at
+65–85 °F (15.6–29.6 °C), the high end no higher than the highest heating target
+and the low end no lower than the lowest cooling target.
+
 ### After a command
 
 An acknowledged command has not necessarily finished. The app follows a device
@@ -440,7 +491,7 @@ the same way. After a thermostat change the app re-reads the device two seconds
 later.
 
 A command whose outcome is unknown, such as one that timed out, must not be sent
-again: MyQ may already have acted on it.
+again: MyQ may already have acted on it. The app never resends a command.
 
 ## Opener settings
 
@@ -500,6 +551,19 @@ POST https://residential-credentials.myq-cloud.com/api/v1.0/accounts/{account}/d
 
 Available while `failed_credential_lockout_active` is true.
 
+How many wrong PINs lock the keypad out, and for how long, is set on the same
+device:
+
+```text
+POST https://residential-credentials.myq-cloud.com/api/v1.0/accounts/{account}/devices/{serial}/lockout/settings
+
+{"credential_type": "pin", "frequency": 5, "duration_seconds": 180, "is_enabled": true}
+```
+
+All four fields are sent each time. The app offers 3, 5, 7 or 10 attempts and
+60, 120, 180, 240, 300, 600, 900 or 1,800 seconds. The current values are the
+device's `failed_credential_lockout_*` fields.
+
 ## Account management
 
 ### Opener accessories
@@ -529,6 +593,26 @@ ignoring case. A removal is finished when the accessory is no longer listed.
 | Openers and gates | `account-devices-gdo /api/v6.0/accounts/{account}/door_openers/{serial}` |
 | Gateways and hubs | `gateways /api/v6.0/accounts/{account}/gateways/{serial}` |
 | Others | `devices /api/v6.0/Accounts/{account}/Devices/{serial}` |
+
+### Video keypad doors
+
+A video keypad (`vkpgateway`) controls up to nine doors, one per button. They are
+listed by
+`GET account-devices-gdo /api/v6.0/accounts/{account}/door_openers/transmitter?mainControlSerialNumber={keypad}`,
+which answers `{serial_number, door_controller: [...]}`; each door has
+`door_number` (a string), `door_name`, `gdo_serial_number`, `is_primary` and
+its status fields. A door with an empty `gdo_serial_number` is not paired with an
+opener, and only such a door, if it has a name, can be renamed:
+
+```text
+PUT https://account-devices-vkp.myq-cloud.com/api/v6.0/accounts/{account}/vkp/{keypad}/doors/{number}/rename
+
+{"new_name": "Shed"}
+```
+
+Names have 1 to 24 characters. The app then renames the door of the same name
+on the account's other keypads too; the integration renames only the keypad
+asked for.
 
 ### Guests
 
@@ -574,13 +658,57 @@ deterrence only with `cap.cam.voiceDeter`.
 | --- | --- |
 | Notification rules | `GET alerts /api/v6.1/accounts/{account}/alerts` |
 | Turn a rule on or off | `PUT alerts /api/v6.1/accounts/{account}/alerts/{id}` with the whole rule and `is_enabled` |
-| Snooze all notifications | `POST alerts /api/v6.0/accounts/{account}/alerts/snooze` with `{"created_at": …, "expires_at": …}` |
+| Turn a linked pair on or off | `PUT alerts /api/v6.1/accounts/{account}/linked/alerts` with `{"items": [rule, partner]}`, both changed |
+| Current camera motion snooze | `GET alerts /api/v6.0/accounts/{account}/alerts/snooze`: `{"created_at": …, "expires_at": …}`, or 204 when there is none |
+| Snooze camera motion notifications | `POST` on the same route with `{"created_at": …, "expires_at": …}` |
 | End the snooze | `DELETE` on the same route |
 | Device history | `GET accounthistory /api/v6.1/accounts/{account}/deviceHistory?devices={serial,…}`; the answer's continuation value goes in `continue` for the next page |
 | Thermostat presets and schedules | `GET myq-partner-devices /api/v1.0/accounts/{account}/devices/thermostats/{serial}/presets` and `/schedules` |
 
-Snooze times are UTC, written `yyyy-MM-ddTHH:mm:ss.SSSZ`; a snooze lasts up to
-seven days.
+A rule whose `linked_alert_id` is set (not empty and not all zeros) is one half
+of a combined camera-and-access rule. Its partner is the rule whose
+`linked_alert_id` is this rule's `id`, usually on another device. The app always
+writes the two together through the linked route, never one alone.
+
+The snooze covers the motion notifications of all the account's cameras; other
+notifications still arrive. An `expires_at` already past means none is active.
+The app offers 2 hours, 4 hours, or until 06:00 local time the next day (even
+just after midnight), to owners and co-owners. Snooze times are UTC, written
+`yyyy-MM-ddTHH:mm:ss.SSSZ`.
+
+A newer per-phone pause (`alerts /api/v6.2/accounts/{account}/snooze`, behind
+the `enable_device_level_snooze` flag) is keyed by the phone's own installation
+ID, so it applies only to that phone; the integration does not use it.
+
+### Smart Secure
+
+Smart Secure has chosen cameras that see a person close doors, lock locks,
+sound a siren or turn on a light during the configuration's schedules. It is
+set up in the app and needs a subscription. On
+`https://workflows.myq-cloud.com/api/{version}/accounts/{account}/workflows/autosecures`:
+
+| Operation | Request |
+| --- | --- |
+| List | `GET` at `v1.1`: `{count, items}` |
+| Turn on or off | `PUT v1.0 /{configuration}` with only `{"enabled": true}` |
+| Snooze | `POST v1.0 /{configuration}/snooze` with `{"end_date_time": …}`, or `PUT` when the configuration already has a snooze record |
+| End the snooze | `DELETE v1.0 /{configuration}/snooze` |
+| Add a schedule | `POST v1.0 /{configuration}/schedules` |
+| Change a schedule | `PUT v1.0 /{configuration}/schedules/{schedule}` |
+| Delete a schedule | `DELETE v1.0 /{configuration}/schedules/{schedule}` |
+
+Each item has `id`, `status`, `enabled`, `event.devices` (the trigger cameras),
+`action.devices` (each with `serial_number`, `state` such as `closed`, `locked`,
+`siren` or `light_on`, and `enabled`), `schedules` and an optional `snooze`
+(`is_active`, `start_date_time`, `end_date_time`). The app snoozes for 2 or 4
+hours and does nothing while a snooze is active; `end_date_time` is UTC,
+`yyyy-MM-ddTHH:mm:ss.SSSZ`.
+
+A schedule is `{label, days, start_time, end_time, enabled}`. Unlike camera
+feature schedules, `days` uses capitalised names joined by `, ` (`Monday, Friday`).
+Times are local `HH:mm:ss`; an end before the start runs into the next day, and
+`00:00:00` to `23:59:59` is all day. Deleting the last schedule turns Smart
+Secure off.
 
 ## Cameras
 
@@ -606,11 +734,14 @@ token and `AntiCSRF: AntiCSRF`.
 | `GET /cxs/api/devices/{id}/cam/recentImage.jpg?size=HD&forceUseExisting=true` | The latest existing image |
 | `POST /cxs/api/devices/{id}/do/wakeup` | Wake a sleeping camera; body `{}` |
 | `POST /cxs/api/devices/{id}/audio/player/do/play` | Play a sound stored on the camera; body `{"trackId": "<id>"}` |
+| `GET /cxs/api/devices/{id}/cam/voiceDeter/voices` | The voice deterrent's voices: `filesetVersion` and `items` of `index` and `label` |
+| `GET /cxs/api/devices/{id}/hw/firmwareInfo` | Waiting firmware: `upgradeAvailable` with `version`, `importanceLevel` (`N`, `I` or `C`), `releaseNotesUrl` and `releaseNotesPlainText` |
 
 The image answer's `tend-dttm` header is the capture time
 (`yyyy-MM-ddTHH:mm:ss`, UTC). The app uses the existing image for battery
 cameras, so they are not woken for every picture, and asks the others for a new
-one.
+one. The app reads the firmware information only on its release-notes screen,
+which it opens when the details report an upgrade, without waking the camera.
 
 ### Settings
 
@@ -630,9 +761,37 @@ Each setting is offered only when the camera's `cap` advertises it.
 | Status LED | `cap.statusLed.ledOnOff` | `{"statusLed": {"status": "ON"}}` |
 | Doorbell chime | `cap.chime` | `{"chime": {"enabled": true, "type": …, "duration": …}}` |
 | Camera lights | `cap.lightList` | `{"lightList": [...]}`: every light, in order, each with `switchState`, `intensity`, `motionTrigger`, `triggerDuration` |
+| Voice deterrent | `cap.cam.voiceDeter` | `{"cam": {"voiceDeter": {"enabled": true, "voice": 1, "filesetVersion": "…"}}}`, or `{"cam": {"voiceDeter": {"enabled": false}}}` |
 
 Fields not being changed keep their current values. Light brightness is
-writable only when the light advertises `setIntensity`.
+writable only when the light advertises `setIntensity`. A voice is chosen by its
+`index` in the voice list, and choosing one turns the deterrent on;
+`filesetVersion` comes from the same list and is left out when it is empty.
+
+### Location
+
+A standalone camera has a location, for its owner, on MyQ's camera service:
+
+| Operation | Request |
+| --- | --- |
+| Read | `GET devices-camera /api/v6.0/accounts/{account}/cameras/{serial}/location`: `{href, account_id, serial_number, location}` |
+| Set | `PUT devices-camera /api/v6.0/accounts/{account}/cameras/{serial}/location/{location}`, no body |
+
+The locations are `InsideGarage`, `FrontDoor`, `BackDoor`, `LivingRoom`,
+`Bedroom`, `Basement` and `Other`; the app's labels are the same words with
+spaces, and the read may use either. Cameras built into an opener, a keypad or a
+lock have none: types `hawkeye-camera`, `falcon-camera`, `doublemint-camera`,
+`vulcan-camera`, `vkp-camera`, `videokeypadcocam` and `videokeypadcogccam`, and
+serials whose middle part (between the first and last hyphens) is `0005`.
+
+### Wi-Fi chimes
+
+A Wi-Fi chime (`wifichimegateway`) reports `sound_enabled`, `led_enabled` and
+`volume` in its state. Its owner changes the volume (0 to 100) or the status
+light with
+`PUT devices-action /api/v1/accounts/{account}/devices/{serial}/chimesetting`,
+sending only the field that changes: `{"volume": 60}` or
+`{"led_enabled": false}`. The app has no control for `sound_enabled`.
 
 ### Sleep and wake-up
 
