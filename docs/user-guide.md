@@ -172,8 +172,9 @@ the load on the Home Assistant host is small.
   the MyQ panel's live view; the player's speaker button mutes it. Home
   Assistant's dashboard cards play live video muted, without sound, and its
   HLS player carries no sound from these cameras.
-- The view starts with the picture. The sound joins a moment later, once the
-  camera's audio connection is open; until then the sound is silent. A camera
+- The camera's audio connection opens at the same time as its video, as in the
+  MyQ app. The view starts with the picture; if the sound is not there yet, it
+  joins once the audio connection is open, and until then the sound is silent. A camera
   that sends G.711 sound has it converted to Opus; one that sends Opus is
   passed on as it is.
 - **Sound in TC camera live video**, in the integration's options, is on by
@@ -196,6 +197,31 @@ the load on the Home Assistant host is small.
   `own` when the view had to sign in for itself because that connection could
   not open. When Home Assistant stops, live video ends first, then that
   connection signs out.
+- The picture each camera is asked for follows the MyQ app. When the camera's
+  own video auto-adjust setting is on, it is asked for the quality, frame rate
+  and size the app chooses for its model and for the way its video came: a
+  camera built into an opener, for example, gets 1280-wide pictures at 20 frames
+  a second straight from the camera and 15 through MyQ's relay or TLS channel.
+  With the setting off it is asked for nothing and keeps its own settings. A
+  camera whose details do not say either way is asked for what earlier releases
+  asked for (quality 3, 20 frames a second, its first listed size).
+  **Picture in TC camera live video**, in the integration's options, can choose
+  otherwise for every camera on the account: always adjust for the camera's
+  model and connection, whatever its own setting; keep the camera's own
+  settings; or ask for the earlier releases' settings. Each request lasts for
+  the session only: the camera's saved settings, which the MyQ app also uses,
+  stay as they were, and `transport.picture` shows the choice in use. For cameras
+  built into openers, when the app's choice was asked for, the quality then goes
+  down a step when a quarter or more
+  of the frames the camera sends fail to arrive, and up a step when a fifth more
+  arrive, as in the app. `transport.video_settings` lists the latest 8 settings
+  sent (when, in UTC, and the values), `transport.camera_fps` and
+  `transport.camera_picture` what the video itself says the camera sends,
+  `transport.quality` the quality reached by those steps, and
+  `transport.received_fps` the frames a second that arrived over the latest 5
+  seconds. `video_quality` shows the camera's model, its auto-adjust setting,
+  the picture sizes and quality and frame-rate ranges it lists, and its own
+  quality, frame rate and size.
 - MyQ's camera service lists each camera with the details its video needs.
   `transport.camera_listed_by` is `alias` when it listed the camera under the
   camera's own name, or `opener` when the camera was found through the serial
@@ -576,8 +602,9 @@ installation and Bluetooth-only lock operations are done in the MyQ app.
   mode the integration does not recognise is shown as the camera sent it), its
   speaker capabilities (talkback, codecs, stored sounds, and whether it has a
   Speaker), the result of the last live-video wake-up, the account's live-video
-  feature flags, which video and audio modes a TC camera tried and which ones it
-  used, which way its video comes and how many video packets went missing or
+  feature flags, a camera's listed picture sizes and its own picture settings,
+  which video and audio modes a TC camera tried and which ones it used, the
+  picture settings it was asked for, which way its video comes and how many video packets went missing or
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took
   to begin, how many players were told of the sound when they started, the
   last live-video error, and the camera status connection's recent sign-in

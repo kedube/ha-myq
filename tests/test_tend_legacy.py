@@ -194,10 +194,10 @@ async def test_video_request_start_and_stop_use_one_correlation(legacy):
     ]
     routes = [parse_properties(frame.options) for frame in frames]
     assert {route["CX_DSTID"] for route in routes} == {"owner:camera"}
+    # One trace ID for the view, as the app's: "LOG-" and 28 letters or digits.
     correlation = routes[0]["CorrelationID"]
-    assert correlation.startswith("LOG-")
-    assert routes[1]["CorrelationID"] == routes[3]["CorrelationID"] == correlation
-    assert routes[2]["CorrelationID"] != correlation
+    assert re.fullmatch(r"LOG-[A-Za-z0-9]{28}", correlation)
+    assert {route["CorrelationID"] for route in routes} == {correlation}
     assert (await legacy.sent())[-1].action == 408
     media.close.assert_awaited_once()
     legacy.writer.close.assert_called_once()
@@ -254,8 +254,9 @@ async def test_first_rendezvous_miss_is_retried_once_with_a_fresh_request(legacy
             b"start-video-receive",
             b"modify-device",
         ]
-        ids = [parse_properties(frame.options)["CorrelationID"] for frame in frames]
-        assert ids[0] == ids[1] != ids[2] == ids[3]
+        # A fresh request, under the view's one trace ID.
+        ids = {parse_properties(frame.options)["CorrelationID"] for frame in frames}
+        assert len(ids) == 1
         legacy.receivers[0].close.assert_awaited()
     finally:
         await legacy.session.close()
@@ -684,6 +685,9 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
         heard = transport.pop("camera_messages")
         assert [message["message"] for message in heard] == ["accept-video-receive"] * 4
         assert all(message["at"].endswith("+00:00") for message in heard)
+        sent = transport.pop("video_settings")
+        assert [item["settings"] for item in sent] == ["QTY=3+FPS=20+SIZE=0+SAVE=0"]
+        assert sent[0]["at"].endswith("+00:00")
         assert transport == {
             "signaling": "own",
             "camera_listed_by": "alias",
@@ -697,6 +701,11 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
             "video_channel_offered": True,
             "speaker_codecs_listed": [],
             "wakeup": None,
+            "picture": "app",
+            "camera_fps": None,
+            "camera_picture": None,
+            "quality": None,
+            "received_fps": None,
             "sound": False,
             "audio_mode": None,
             "audio_frames": 0,
@@ -875,19 +884,28 @@ async def test_live_view_opens_the_cameras_audio_and_talks_over_it(legacy):
     finally:
         await session.close()
     audio.close.assert_awaited_once()
-    texts = [frame.data.decode() for frame in await commands(legacy)]
-    session_id = texts[3].split("|")[2]
+    frames = await commands(legacy)
+    texts = [frame.data.decode() for frame in frames]
+    audio = [text for text in texts if "-audio-" in text]
+    session_id = audio[0].split("|")[2]
     assert session_id.startswith("owner:")
-    assert texts == [
+    # The audio connection opens alongside the video, as the app's do.
+    assert texts[0] == "require-video-send|owner|9|"
+    assert [text for text in texts if text not in audio] == [
         "require-video-send|owner|9|",
         "start-video-receive|owner|9|",
         "modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|",
+        "stop-video-receive|owner|9|",
+    ]
+    assert audio == [
         f"require-audio-send|owner|{session_id}|9|",
         f"start-audio-receive|owner|{session_id}|9|",
         # Audio is stopped before video, as the session ends.
         f"stop-audio-receive|owner|{session_id}|9|",
-        "stop-video-receive|owner|9|",
     ]
+    assert texts.index(audio[-1]) < texts.index("stop-video-receive|owner|9|")
+    # Video, audio and quality commands all carry the view's one trace ID.
+    assert len({parse_properties(frame.options)["CorrelationID"] for frame in frames}) == 1
 
 
 async def test_refused_audio_leaves_the_video_playing(legacy):
@@ -1130,3 +1148,98 @@ async def test_a_view_that_fails_on_a_message_leaves_the_others_running(legacy):
     await broken.close()
     await steady.close()
     await connection.close()
+
+
+OPENER_DETAILS = {
+    "hw": {"platform": "MyQ:Chicony-SAV520-I"},
+    "cap": {
+        "cam": {
+            "resList": [{"id": "a", "w": 1920, "h": 1080}, {"id": "b", "w": 1280, "h": 720}],
+            "qualityMin": 1,
+            "qualityMax": 5,
+            "fpsMin": 5,
+            "fpsMax": 20,
+        }
+    },
+    "settings": {"cam": {"videoAutoAdjust": True}},
+}
+
+
+async def test_the_camera_is_asked_for_the_apps_picture_for_its_model(legacy):
+    legacy.login()
+    legacy.feed(accept())
+    legacy.session.details = OPENER_DETAILS
+    await legacy.session.start("owner:camera", "token")
+    try:
+        frames = await commands(legacy)
+        assert frames[-1].data == b"modify-device|owner|QTY=3+FPS=20+SIZE=1+SAVE=0|"
+        correlation = parse_properties(frames[0].options)["CorrelationID"]
+        assert parse_properties(frames[-1].options)["CorrelationID"] == correlation
+        legacy.receivers[0].size_index, legacy.receivers[0].camera_fps = 1, 20
+        transport = legacy.session.transport
+        assert (transport["camera_fps"], transport["camera_picture"]) == (20, "1280x720")
+        assert transport["quality"] == 3
+    finally:
+        await legacy.session.close()
+
+
+@pytest.mark.parametrize(
+    "picture,expected",
+    [
+        ("fixed", b"modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|"),
+        ("camera", None),
+        ("app", b"modify-device|owner|QTY=3+FPS=20+SIZE=1+SAVE=0|"),
+    ],
+)
+async def test_the_options_picture_decides_what_the_camera_is_asked_for(legacy, picture, expected):
+    legacy.login()
+    legacy.feed(accept())
+    legacy.session.details, legacy.session.picture = OPENER_DETAILS, picture
+    await legacy.session.start("owner:camera", "token")
+    try:
+        sent = [f.data for f in await commands(legacy) if f.data.startswith(b"modify-device")]
+        assert sent == ([expected] if expected else [])
+        assert legacy.session.transport["picture"] == picture
+        # Only the app's own choice is stepped.
+        assert (legacy.session._stepper is not None) == (picture == "app")
+    finally:
+        await legacy.session.close()
+
+
+async def test_a_camera_set_not_to_adjust_keeps_its_own_picture(legacy):
+    legacy.login()
+    legacy.feed(accept())
+    legacy.session.details = {**OPENER_DETAILS, "settings": {"cam": {"videoAutoAdjust": False}}}
+    await legacy.session.start("owner:camera", "token")
+    try:
+        assert b"modify-device" not in b"".join(f.data for f in await commands(legacy))
+        assert legacy.session.transport["video_settings"] == []
+    finally:
+        await legacy.session.close()
+
+
+async def test_an_opener_camera_short_of_frames_is_stepped_down_while_it_streams(
+    legacy, monkeypatch
+):
+    monkeypatch.setattr(tend_legacy, "COUNT_SECONDS", 0.01)
+    legacy.login()
+    legacy.feed(accept())
+    legacy.session.details = OPENER_DETAILS
+    await legacy.session.start("owner:camera", "token")
+    try:
+        legacy.receivers[0].camera_fps = 20  # The camera says 20 a second; none arrive.
+        async with asyncio.timeout(2):
+            while legacy.session.transport["quality"] != 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        frames = await commands(legacy)
+        step = [frame for frame in frames if frame.data == b"modify-device|owner|QTY=2+SAVE=0|"]
+        assert step
+        correlation = parse_properties(frames[0].options)["CorrelationID"]
+        assert parse_properties(step[0].options)["CorrelationID"] == correlation
+        sent = legacy.session.transport["video_settings"]
+        assert sent[0]["settings"].startswith("QTY=") and len(sent) <= 8
+        assert sent[-1]["settings"] == "QTY=3+FPS=20+SIZE=1+SAVE=0"
+        assert legacy.session.transport["received_fps"] == 0
+    finally:
+        await legacy.session.close()
+    assert legacy.session._quality_task is None

@@ -163,7 +163,7 @@ The client in `api/`:
 | Management | `management.py`, `alerts.py`, `history.py` |
 | Cameras | `video.py` (REST, snapshots, wake-up), `camera_settings.py`, `camera_commands.py`, `recordings.py` |
 | Tend signaling | `tend.py` (Cxnet framing and the mode-12 session), `status.py` (the account's status connection, which TC live video also runs over), `live_controls.py` |
-| TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback, live talk and stored sounds) |
+| TC live video | `tend_legacy.py` (`TendConnection`, the shared signed-in connection; video mode negotiation and the camera's audio connection), `tend_rtp.py` (UDP receiver), `tend_channel.py` (TLS media channel), `tend_quality.py` (the picture each camera is asked for, and its quality steps), `tend_source.py` (loopback stream source), `mpegts.py` (transport stream writer), `live_audio.py` (camera sound as Opus), `tend_audio.py` (talkback, live talk and stored sounds) |
 | WebRTC live video | `kvs.py` (KVS signaling), `live.py` (aiortc relay to browsers) |
 
 Live video takes one of two paths in `camera.py`:
@@ -206,7 +206,11 @@ Live video takes one of two paths in `camera.py`:
   app's ConnectionManager does. Status pushes arrive on it, and each live view
   and talk attaches a `LegacyTendSession` to it instead of signing in. Live views
   never pause it, and it starts even when a view opened first (Frigate's, from
-  startup). Stopping Home Assistant unloads no entries, so a stop listener in
+  startup). A view's audio connection opens alongside its video, as the app's
+  do: video requests take `request_lock` and audio requests
+  `audio_request_lock`, so one of each may be out at once. All of a view's
+  commands carry one `CorrelationID`, made as the app's (`LOG-` and 28 letters
+  or digits). Stopping Home Assistant unloads no entries, so a stop listener in
   `async_setup_entry` ends every source's live video, then closes the monitor,
   which signs the connection out (action 408). Only one
   video or audio request is outstanding on it at a time, as the camera's answer

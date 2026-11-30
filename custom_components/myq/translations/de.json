@@ -90,6 +90,7 @@
           "poll_interval": "Abfrageintervall (Sekunden)",
           "enable_cameras": "Kameraerkennung und Bilder aktivieren",
           "live_sound": "Ton im Live-Video von TC-Kameras",
+          "live_picture": "Bild im Live-Video von TC-Kameras",
           "panel_enabled": "Garagen-Panel in der Seitenleiste anzeigen",
           "panel_title": "Titel in der Seitenleiste",
           "panel_icon": "Symbol in der Seitenleiste",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Wenn aus, öffnet das Live-Video die Audioverbindung der Kamera nicht. Der Lautsprecher der Kamera funktioniert weiterhin.",
+          "live_picture": "Was das Live-Video bei einer TC-Kamera anfordert. Es gilt nur für die Sitzung: Die gespeicherten Einstellungen der Kamera, die auch die MyQ-App verwendet, bleiben unverändert.",
           "panel_enabled": "Garagentore und Kameras dieses Kontos werden automatisch zum Panel hinzugefügt.",
           "panel_title": "Bei mehreren MyQ-Konten legt das erste Konto, das das Panel anzeigt, Titel und Symbol fest.",
           "panel_require_admin": "Das Aussehen der Tore können nur Administratoren ändern."
@@ -122,6 +124,14 @@
         "friday": "Freitag",
         "saturday": "Samstag",
         "sunday": "Sonntag"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Der automatischen Anpassung der Kamera folgen, wie die MyQ-App",
+        "adjust": "Immer an Kameramodell und Verbindung anpassen",
+        "camera": "Die eigenen Einstellungen der Kamera beibehalten",
+        "fixed": "Qualität 3 mit 20 Bildern pro Sekunde (frühere Versionen)"
       }
     }
   },

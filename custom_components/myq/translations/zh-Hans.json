@@ -90,6 +90,7 @@
           "poll_interval": "轮询间隔（秒）",
           "enable_cameras": "启用摄像头发现和图像",
           "live_sound": "TC 摄像头实时视频中的声音",
+          "live_picture": "TC 摄像头实时视频的画面",
           "panel_enabled": "在侧边栏中显示车库面板",
           "panel_title": "侧边栏标题",
           "panel_icon": "侧边栏图标",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "关闭后，实时视频不会打开摄像头的音频连接。摄像头的扬声器仍可使用。",
+          "live_picture": "实时视频向 TC 摄像头请求的画面设置。仅在本次会话中有效：摄像头已保存的设置（MyQ 应用也使用这些设置）不会改变。",
           "panel_enabled": "此账户中的车库门和摄像头会自动添加到面板。",
           "panel_title": "如果有多个 MyQ 账户，由第一个显示面板的账户决定标题和图标。",
           "panel_require_admin": "只有管理员可以更改车库门的外观。"
@@ -122,6 +124,14 @@
         "friday": "星期五",
         "saturday": "星期六",
         "sunday": "星期日"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "像 MyQ 应用一样，遵循摄像头的自动调整设置",
+        "adjust": "始终根据摄像头型号和连接方式调整",
+        "camera": "保留摄像头自身的设置",
+        "fixed": "画质 3，每秒 20 帧（早期版本）"
       }
     }
   },

@@ -90,6 +90,7 @@
           "poll_interval": "Intervallo di polling (secondi)",
           "enable_cameras": "Abilita il rilevamento delle telecamere e le immagini",
           "live_sound": "Audio nel video in diretta delle telecamere TC",
+          "live_picture": "Immagine nel video in diretta delle telecamere TC",
           "panel_enabled": "Mostra il pannello garage nella barra laterale",
           "panel_title": "Titolo nella barra laterale",
           "panel_icon": "Icona nella barra laterale",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Se disattivato, il video in diretta non apre la connessione audio della telecamera. L'altoparlante della telecamera continua a funzionare.",
+          "live_picture": "Ciò che il video in diretta chiede a una telecamera TC. Vale solo per la sessione: le impostazioni salvate della telecamera, usate anche dall'app MyQ, non cambiano.",
           "panel_enabled": "Le porte del garage e le telecamere di questo account vengono aggiunte automaticamente al pannello.",
           "panel_title": "Con più account MyQ, il primo account che mostra il pannello ne stabilisce titolo e icona.",
           "panel_require_admin": "Solo gli amministratori possono modificare l'aspetto delle porte."
@@ -122,6 +124,14 @@
         "friday": "Venerdì",
         "saturday": "Sabato",
         "sunday": "Domenica"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Seguire la regolazione automatica della telecamera, come l'app MyQ",
+        "adjust": "Adattare sempre al modello di telecamera e alla connessione",
+        "camera": "Mantenere le impostazioni della telecamera",
+        "fixed": "Qualità 3 a 20 fotogrammi al secondo (versioni precedenti)"
       }
     }
   },

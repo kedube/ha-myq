@@ -90,6 +90,7 @@
           "poll_interval": "Poll interval (seconds)",
           "enable_cameras": "Enable camera discovery and images",
           "live_sound": "Sound in TC camera live video",
+          "live_picture": "Picture in TC camera live video",
           "panel_enabled": "Show the garage panel in the sidebar",
           "panel_title": "Sidebar title",
           "panel_icon": "Sidebar icon",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "When off, live video doesn't open the camera's audio connection. The camera's speaker still works.",
+          "live_picture": "What live video asks a TC camera for. It lasts for the session only: the camera's saved settings, which the MyQ app also uses, aren't changed.",
           "panel_enabled": "Garage doors and cameras on this account are added to the panel automatically.",
           "panel_title": "With several MyQ accounts, the first account that shows the panel sets its title and icon.",
           "panel_require_admin": "Door appearance can only be changed by administrators."
@@ -122,6 +124,14 @@
         "friday": "Friday",
         "saturday": "Saturday",
         "sunday": "Sunday"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Follow the camera's auto-adjust setting, like the MyQ app",
+        "adjust": "Always adjust for the camera's model and connection",
+        "camera": "Keep the camera's own settings",
+        "fixed": "Quality 3 at 20 frames a second (earlier releases)"
       }
     }
   },

@@ -48,9 +48,11 @@ from .api.recordings import Recordings
 from .api.status import CameraStatusMonitor
 from .api.tend import _alias
 from .api.tend_legacy import TendConnection
+from .api.tend_quality import PICTURE_APP, PICTURE_CHOICES
 from .api.video import Video
 from .const import (
     CONF_ENABLE_CAMERAS,
+    CONF_LIVE_PICTURE,
     CONF_LIVE_SOUND,
     CONF_POLL_INTERVAL,
     DEFAULT_POLL_INTERVAL,
@@ -228,6 +230,11 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
     @property
     def live_sound(self) -> bool:
         return self.loaded_options.get(CONF_LIVE_SOUND, True)
+
+    @property
+    def live_picture(self) -> str:
+        picture = self.loaded_options.get(CONF_LIVE_PICTURE, PICTURE_APP)
+        return picture if picture in PICTURE_CHOICES else PICTURE_APP
 
     async def _async_update_data(self) -> Snapshot:
         now = time.monotonic()

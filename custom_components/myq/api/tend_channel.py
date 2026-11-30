@@ -79,8 +79,8 @@ def channel_records(data: bytes, sources: frozenset[str]) -> list[bytes] | None:
     """The H.264 records of one video-channel message, or None when it is not video.
 
     0x05, a byte, the source's alias (big-endian u32 length), then a big-endian u32
-    length of the rest: four header bytes (codec, size index, channel, key frame bit)
-    and records, each a little-endian u32 length and that many bytes
+    length of the rest: four header bytes (codec, size index, frames a second, key
+    frame bit) and records, each a little-endian u32 length and that many bytes
     (VideoConnectionManager.handleServerRelayData).
     """
     if len(data) < 10 or data[0] != 5:
@@ -102,6 +102,12 @@ def channel_records(data: bytes, sources: frozenset[str]) -> list[bytes] | None:
         records.append(data[cursor : cursor + length])
         cursor += length
     return records
+
+
+def channel_video_header(data: bytes) -> tuple[int, int]:
+    """(size index, frames a second) of a message channel_records read as video."""
+    offset = 10 + int.from_bytes(data[2:6], "big")
+    return data[offset + 1], data[offset + 2]
 
 
 def channel_audio(data: bytes, sources: frozenset[str]) -> tuple[int, bytes] | None:
@@ -156,6 +162,10 @@ class TendChannel:
         # Counters for diagnostics: video messages received, and those without video.
         self.packets = 0
         self.unreadable = 0
+        # What the latest video message's header said: the camera's frame rate, and the
+        # position of its picture size in the camera's listed sizes.
+        self.camera_fps: int | None = None
+        self.size_index: int | None = None
 
     @property
     def ended(self) -> bool:
@@ -259,6 +269,7 @@ class TendChannel:
                 if not records:
                     self.unreadable += 1
                     continue
+                self.size_index, self.camera_fps = channel_video_header(frame.data)
                 self._last_video_at = time.monotonic()
                 for record in records:
                     if self._ended:

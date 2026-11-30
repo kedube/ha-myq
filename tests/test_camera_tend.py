@@ -23,7 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.myq.api import tend_source
 from custom_components.myq.api.errors import AuthenticationError, CannotConnect
 from custom_components.myq.camera import MyQCamera, MyQTendCamera, _live_route
-from custom_components.myq.const import CONF_LIVE_SOUND, DOMAIN
+from custom_components.myq.const import CONF_LIVE_PICTURE, CONF_LIVE_SOUND, DOMAIN
 from custom_components.myq.coordinator import Snapshot
 from custom_components.myq.device_registry import find_device
 from custom_components.myq.diagnostics import async_get_config_entry_diagnostics
@@ -319,6 +319,23 @@ async def test_live_video_without_sound_leaves_the_audio_connection_closed(
             assert await read_video(response, len(KEYFRAME)) == KEYFRAME
 
 
+@pytest.mark.parametrize(
+    "saved,expected",
+    [("fixed", "fixed"), ("camera", "camera"), ("adjust", "adjust"), ("bogus", "app")],
+)
+async def test_the_options_picture_reaches_each_live_view(hass, tend_camera, saved, expected):
+    camera = tend_camera.camera
+    camera.coordinator.loaded_options[CONF_LIVE_PICTURE] = saved
+    with patch.object(
+        camera.coordinator.video, "wake_best_effort", AsyncMock(return_value=tend_camera.details)
+    ):
+        session = await camera._open_video(lambda record: None, lambda *frame: None)
+    try:
+        assert session.picture == expected
+    finally:
+        await camera._abandon(session)
+
+
 async def test_session_closes_after_the_last_reader_and_releases_the_status_feed(
     tend_camera, socket_enabled, monkeypatch
 ):
@@ -597,6 +614,17 @@ async def test_diagnostics_name_the_route_without_identifiers(hass, tend_camera)
     }
     assert "camera_status_connected" in data and "camera_status_error" in data
     assert isinstance(data["camera_status_attempts"], list)
+    assert set(row["video_quality"]) == {
+        "model",
+        "auto_adjust",
+        "auto_adjust_listed",
+        "resolutions",
+        "quality_range",
+        "fps_range",
+        "quality",
+        "fps",
+        "resolution",
+    }
     for private in ("TC-TEST-CAMERA", "owner:camera", "OPENER-1", "test-account"):
         assert private not in str(data)
 
@@ -738,6 +766,8 @@ async def test_account_flags_hand_waking_and_failing_modes_to_tend(hass, tend_ca
         assert wake.await_args.kwargs == {"post": False}
         assert (session.wakeup, session.camera_asleep) == (1, True)
         assert session.skip_modes == {9}
+        # The camera's refreshed details choose the picture it is asked for, as the app.
+        assert session.details is details and session.picture == "app"
         data = await async_get_config_entry_diagnostics(hass, tend_camera.entry)
         row = data["devices"][0]
         assert row["override_modes_path"] == "override_modes"

@@ -22,6 +22,8 @@ opens one of its own, and closes it with itself.
 import asyncio
 import ipaddress
 import re
+import secrets
+import string
 import time
 import uuid
 from collections.abc import Callable, Iterable
@@ -49,6 +51,13 @@ from .tend import (
     properties,
 )
 from .tend_channel import JOIN_AUDIO, TendChannel, channel_address
+from .tend_quality import (
+    COUNT_SECONDS,
+    PICTURE_APP,
+    QualityStepper,
+    picture_size,
+    start_settings,
+)
 from .tend_rtp import TendRtp
 
 # The camera's audio frames: Tend's codec number, the audio, and the RTP sequence
@@ -67,13 +76,25 @@ WAKE_ALLOWANCE_SECONDS = 7.0
 # Frames read while waiting for the login's answer; a broker may push others first.
 LOGIN_FRAMES = 16
 RETRY_DELAY = 4
-KEEPALIVE_INTERVAL = 20
+KEEPALIVE_INTERVAL = 35  # ConnectionManager's keepalive thread: every 35 seconds.
 CHANNEL_MODE = 0
 RTP_MODES = frozenset({8, 9, 10, 11})
 _CODEC = re.compile(r"[A-Za-z0-9_.-]{1,24}")
 _STATUS = (b"status|", b"device-info|", b"spydonk-device-info|", b"ptz-status|")
 _VERB = re.compile(rb"[a-z][a-z0-9-]{0,39}")
 RECENT_MESSAGES = 10  # Messages naming a view's camera kept for diagnostics.
+RECENT_SETTINGS = 8  # Quality settings sent by a view, kept for diagnostics.
+_CORRELATION = string.ascii_letters + string.digits
+
+
+def correlation_id() -> str:
+    """A live view's trace ID, as the app makes one: "LOG-" and 28 letters or digits."""
+    return "LOG-" + "".join(secrets.choice(_CORRELATION) for _ in range(28))
+
+
+def _small_int(value: Any) -> int | None:
+    """A header byte the media kept, or None for anything else."""
+    return value if type(value) is int and 0 <= value <= 255 else None
 
 
 def _camera_row(
@@ -202,8 +223,10 @@ class TendConnection(TendSession):
     It signs in with the client profile TC cameras are known to answer for mode 9,
     whose answer lists the account's cameras (device-info-list). The account's camera
     status arrives on it (``on_status``), and live views and talkback attach to it.
-    Only one video or audio request is outstanding on it at a time (``request_lock``):
-    a camera's answer may name only the account, not the camera it comes from.
+    Only one video request (``request_lock``) and one audio request
+    (``audio_request_lock``) are outstanding on it at a time: a camera's answer may name
+    only the account, not the camera it comes from. Video's and audio's answers differ,
+    so one of each may be out at once, as the app's video and audio managers do.
     """
 
     def __init__(self, on_status: Callable[[str], None] | None = None) -> None:
@@ -214,6 +237,7 @@ class TendConnection(TendSession):
         self.audio_channel: tuple[str, int] | None = None
         self.login_recipient = 0
         self.request_lock = asyncio.Lock()
+        self.audio_request_lock = asyncio.Lock()
         self._views: set[LegacyTendSession] = set()
 
     @property
@@ -418,6 +442,17 @@ class LegacyTendSession(TendSession):
         self._audio_heard: set[int] = set()
         # Modes MyQ lists as failing for this camera (enable_connection_mode_override).
         self.skip_modes: frozenset[int] = frozenset()
+        # One trace ID for the whole view, as the app's: every mode tried, the audio
+        # connection and the quality settings carry it.
+        self._correlation = correlation_id()
+        # The camera's details, given by the view's owner, and the integration's choice
+        # of picture (tend_quality.PICTURE_*): what the camera is asked for.
+        self.details: dict[str, Any] = {}
+        self.picture = PICTURE_APP
+        self._stepper: QualityStepper | None = None
+        self._quality_task: asyncio.Task | None = None
+        # Quality settings sent, the latest first: when (UTC) and the values.
+        self._settings_sent: list[dict[str, str]] = []
 
     @property
     def media(self) -> TendRtp | TendChannel | None:
@@ -480,6 +515,17 @@ class LegacyTendSession(TendSession):
             "video_channel_offered": self._video_channel is not None,
             "speaker_codecs_listed": self.speaker_codecs if self._row else None,
             "wakeup": self.wakeup,
+            # The integration's choice of picture, the quality settings sent, what the
+            # video's headers say the camera sends,
+            # and, for a camera whose quality is stepped, the frames that arrive.
+            "picture": self.picture,
+            "video_settings": [dict(sent) for sent in self._settings_sent],
+            "camera_fps": _small_int(getattr(self._media, "camera_fps", None)),
+            "camera_picture": picture_size(
+                self.details, _small_int(getattr(self._media, "size_index", None))
+            ),
+            "quality": self._stepper.quality if self._stepper is not None else None,
+            "received_fps": self._stepper.received_fps if self._stepper is not None else None,
             # Whether the camera's sound was asked for: its audio connection.
             "sound": self.listen,
             "audio_mode": link.mode if link is not None else None,
@@ -502,6 +548,8 @@ class LegacyTendSession(TendSession):
 
     def _video(self, record: bytes) -> None:
         self._video_seen.set()
+        if self._stepper is not None:
+            self._stepper.frame()
         if self.on_video is not None and not self._closing:
             self.on_video(record)
 
@@ -597,7 +645,6 @@ class LegacyTendSession(TendSession):
                 self._requested = True
                 self._video_mode = mode
                 self._tried.append(mode)
-                self._correlation = "LOG-" + uuid.uuid4().hex
                 await self._command(
                     self._require_video(self._video_alias), correlation=self._correlation
                 )
@@ -723,9 +770,31 @@ class LegacyTendSession(TendSession):
         if self._closed is not None and self._closed.done():
             await self.wait_closed()
             raise CannotConnect("Tend signaling ended while opening video")
+        # The picture for this session, as the app asks once video comes; SAVE=0 leaves
+        # the camera's own settings intact.
+        start = start_settings(self.details, self._video_mode, self.picture)
+        if start.command is not None:
+            await self._send_settings(start.command)
+        self._stepper = QualityStepper.for_camera(self.details, start, self._video_mode)
+
+    async def _send_settings(self, values: str) -> None:
         async with asyncio.timeout(HANDSHAKE_TIMEOUT):
-            # Session quality settings; SAVE=0 leaves camera preferences intact.
-            await self._command(f"modify-device|{self._video_alias}|QTY=3+FPS=20+SIZE=0+SAVE=0|")
+            await self._command(
+                f"modify-device|{self._video_alias}|{values}|", correlation=self._correlation
+            )
+        sent = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "settings": values}
+        self._settings_sent = [sent, *self._settings_sent][:RECENT_SETTINGS]
+
+    async def _step_quality(self, stepper: QualityStepper) -> None:
+        """Every COUNT_SECONDS, the camera's quality step if one is due."""
+        try:
+            while self.connected:
+                await asyncio.sleep(COUNT_SECONDS)
+                values = stepper.tick(_small_int(getattr(self._media, "camera_fps", None)))
+                if values is not None and self.connected:
+                    await self._send_settings(values)
+        except (OSError, TimeoutError, MyQError):
+            pass  # The view goes on at the quality it has.
 
     async def _first_video(self, mode: int) -> float | None:
         """Wait for the mode's first video; the seconds waited if none came."""
@@ -751,10 +820,13 @@ class LegacyTendSession(TendSession):
         try:
             await self.connect(device_alias, access_token)
             stage = "starting video"
-            await self._start_video()
             if self.listen:
-                # Video does not wait for audio, nor end without it.
+                # As the app does, the audio connection opens alongside the video, which
+                # neither waits for it nor ends without it.
                 self._audio_task = asyncio.create_task(self._listen_audio())
+            await self._start_video()
+            if self._stepper is not None:
+                self._quality_task = asyncio.create_task(self._step_quality(self._stepper))
             return {}
         except asyncio.CancelledError:
             await self.close()
@@ -833,12 +905,15 @@ class LegacyTendSession(TendSession):
         """require-audio-send; an RTP mode's acceptance names the relay."""
         self._check_open()
         assert self._connection is not None
-        async with self._connection.request_lock:
+        async with self._connection.audio_request_lock:
             self._check_open()
             offer = self._audio_offer = asyncio.get_running_loop().create_future()
             try:
                 self._audio_mode = mode
-                await self._command(f"require-audio-send|{self._video_alias}|{session_id}|{mode}|")
+                await self._command(
+                    f"require-audio-send|{self._video_alias}|{session_id}|{mode}|",
+                    correlation=self._correlation,
+                )
                 async with asyncio.timeout(OFFER_TIMEOUT):
                     return await offer
             finally:
@@ -851,7 +926,10 @@ class LegacyTendSession(TendSession):
         if verb not in ("start", "stop"):
             raise ProtocolError("Unsupported talkback command")
         async with asyncio.timeout(HANDSHAKE_TIMEOUT):
-            await self._command(f"{verb}-audio-receive|{self._video_alias}|{session_id}|{mode}|")
+            await self._command(
+                f"{verb}-audio-receive|{self._video_alias}|{session_id}|{mode}|",
+                correlation=self._correlation,
+            )
 
     async def close(self) -> None:
         """Finish media and TLS teardown even if the requesting viewer is cancelled."""
@@ -861,10 +939,11 @@ class LegacyTendSession(TendSession):
 
     async def _shutdown(self) -> None:
         try:
-            task, self._audio_task = self._audio_task, None
-            if task is not None:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            for task in (self._quality_task, self._audio_task):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            self._quality_task = self._audio_task = None
             link, self._audio_link = self._audio_link, None
             try:
                 if link is not None:

@@ -90,6 +90,7 @@
           "poll_interval": "Polling-interval (seconden)",
           "enable_cameras": "Detectie en beelden van camera's inschakelen",
           "live_sound": "Geluid in livebeeld van TC-camera's",
+          "live_picture": "Beeld in livebeeld van TC-camera's",
           "panel_enabled": "Garagepaneel in de zijbalk tonen",
           "panel_title": "Titel in de zijbalk",
           "panel_icon": "Pictogram in de zijbalk",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Als dit uit staat, opent het livebeeld de audioverbinding van de camera niet. De luidspreker van de camera blijft werken.",
+          "live_picture": "Wat het livebeeld aan een TC-camera vraagt. Het geldt alleen voor de sessie: de opgeslagen instellingen van de camera, die de MyQ-app ook gebruikt, blijven ongewijzigd.",
           "panel_enabled": "Garagedeuren en camera's van dit account worden automatisch aan het paneel toegevoegd.",
           "panel_title": "Bij meerdere MyQ-accounts bepaalt het eerste account dat het paneel toont de titel en het pictogram.",
           "panel_require_admin": "Alleen beheerders kunnen het uiterlijk van de deuren wijzigen."
@@ -122,6 +124,14 @@
         "friday": "Vrijdag",
         "saturday": "Zaterdag",
         "sunday": "Zondag"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "De automatische aanpassing van de camera volgen, zoals de MyQ-app",
+        "adjust": "Altijd aanpassen aan cameramodel en verbinding",
+        "camera": "De eigen instellingen van de camera houden",
+        "fixed": "Kwaliteit 3 met 20 beelden per seconde (eerdere versies)"
       }
     }
   },

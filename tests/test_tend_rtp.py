@@ -28,9 +28,9 @@ CAMERA = ("192.168.1.20", 4000)
 PUBLIC = ("93.184.216.34", 4100)
 
 
-def envelope(*frames, key=None):
+def envelope(*frames, key=None, header=bytes(4)):
     content = b"".join(len(frame).to_bytes(4, "little") + frame for frame in frames)
-    flags = bytes(4)
+    flags = header
     if key is not None:
         iv = bytes(range(16))
         padder = PKCS7(128).padder()
@@ -141,6 +141,16 @@ def test_datagrams_are_filed_by_index_whatever_order_they_come_in():
     receiver._receive(receiver._ports[0], fragment(71, 0, rtp(envelope(IDR), sequence=2)), CAMERA)
     assert records == [SPS, IDR, IDR]
     assert (receiver.packets, receiver.unreadable, receiver.late) == (2, 0, 2)
+
+
+def test_a_video_envelopes_header_gives_the_cameras_picture_size_and_frame_rate():
+    receiver, records, _ = prepared_receiver(key=b"", confirmed=True)
+    assert (receiver.size_index, receiver.camera_fps) == (None, None)
+    header = bytes([0x01, 0x02, 0x0F, 0x01])  # Codec, size index, frames a second, flags.
+    packet = rtp(envelope(IDR, header=header))
+    receiver._receive(receiver._ports[0], fragment(70, 0, packet), CAMERA)
+    assert records == [IDR]
+    assert (receiver.size_index, receiver.camera_fps) == (2, 15)
 
 
 def frame(number):

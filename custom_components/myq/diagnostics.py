@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from .api.associations import wifi_gdo_pairs
 from .api.tend_audio import speaker_summary
+from .api.tend_quality import video_capabilities
 from .api.video import override_modes, power_summary
 from .camera import _live_route
 from .media_player import has_speaker
@@ -50,6 +51,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
             ),
             # What decides whether live video wakes the camera, and the last wake's result.
             "camera_power": power_summary(details) if details else None,
+            # The video limits the camera lists and its own picture settings.
+            "video_quality": video_capabilities(details) if details else None,
             # Talkback and stored sounds, and whether the camera has a Speaker entity.
             "speaker": (
                 {**speaker_summary(details), "entity": has_speaker(device, details)}

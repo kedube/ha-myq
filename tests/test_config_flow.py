@@ -24,6 +24,7 @@ from custom_components.myq.api.firebase import MAX_REGISTRATION_BYTES, FirebaseR
 from custom_components.myq.api.http import Response
 from custom_components.myq.const import (
     CONF_ENABLE_CAMERAS,
+    CONF_LIVE_PICTURE,
     CONF_LIVE_SOUND,
     CONF_POLL_INTERVAL,
     DOMAIN,
@@ -777,6 +778,10 @@ async def test_options_save_and_bounds(hass, tokens):
         await hass.config_entries.options.async_configure(
             result["flow_id"], {CONF_POLL_INTERVAL: 10, CONF_ENABLE_CAMERAS: True}
         )
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_POLL_INTERVAL: 120, CONF_LIVE_PICTURE: "best"}
+        )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {CONF_POLL_INTERVAL: 120, CONF_ENABLE_CAMERAS: False, CONF_LIVE_SOUND: False},
@@ -786,11 +791,39 @@ async def test_options_save_and_bounds(hass, tokens):
         CONF_POLL_INTERVAL: 120,
         CONF_ENABLE_CAMERAS: False,
         CONF_LIVE_SOUND: False,
+        # As the MyQ app, unless chosen otherwise.
+        CONF_LIVE_PICTURE: "app",
         "panel_enabled": False,
         "panel_title": "MyQ",
         "panel_icon": "mdi:garage-variant",
         "panel_require_admin": False,
     }
+
+
+def _default(result, key):
+    for marker in result["data_schema"].schema:
+        if marker == key:
+            return marker.default()
+    raise AssertionError(key)
+
+
+async def test_the_live_video_picture_choice_is_kept_and_shown_again(hass, tokens):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="u",
+        data={"tokens": tokens.as_dict()},
+        options={CONF_LIVE_PICTURE: "no-longer-offered"},
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    # A saved value that is no longer offered shows as the default.
+    assert _default(result, CONF_LIVE_PICTURE) == "app"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_POLL_INTERVAL: 60, CONF_LIVE_PICTURE: "fixed"}
+    )
+    assert entry.options[CONF_LIVE_PICTURE] == "fixed"
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert _default(result, CONF_LIVE_PICTURE) == "fixed"
 
 
 # --- Browser sign-in -------------------------------------------------------------------

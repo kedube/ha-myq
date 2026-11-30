@@ -256,6 +256,10 @@ class TendRtp:
         self.unreadable = 0
         self.incomplete = 0
         self.overfull = 0
+        # What the latest video envelope's header said: the camera's frame rate, and the
+        # position of its picture size in the camera's listed sizes.
+        self.camera_fps: int | None = None
+        self.size_index: int | None = None
         self.other_address = 0
         # Media datagrams taken once the port was confirmed, before any are joined;
         # the camera's setup packets left unanswered as another address sent them; and
@@ -675,6 +679,9 @@ class TendRtp:
         if not records:
             self._unreadable(packet[12:])
             return
+        # The envelope's header, ahead of its records: codec, size index, frames a
+        # second, flags (VideoConnectionManager.handleP2PData).
+        self.size_index, self.camera_fps = packet[19], packet[20]
         self._last_video_at = time.monotonic()
         self._datagrams_at_video = self.datagrams
         for record in records:

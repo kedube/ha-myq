@@ -90,6 +90,7 @@
           "poll_interval": "Intervalo de consulta (segundos)",
           "enable_cameras": "Ativar a descoberta de câmeras e as imagens",
           "live_sound": "Som no vídeo ao vivo das câmeras TC",
+          "live_picture": "Imagem no vídeo ao vivo das câmeras TC",
           "panel_enabled": "Mostrar o painel da garagem na barra lateral",
           "panel_title": "Título na barra lateral",
           "panel_icon": "Ícone na barra lateral",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Desativado, o vídeo ao vivo não abre a conexão de áudio da câmera. O alto-falante da câmera continua funcionando.",
+          "live_picture": "O que o vídeo ao vivo pede a uma câmera TC. Vale só para a sessão: as configurações salvas da câmera, que o app MyQ também usa, não mudam.",
           "panel_enabled": "Os portões de garagem e as câmeras desta conta são adicionados ao painel automaticamente.",
           "panel_title": "Com várias contas MyQ, a primeira conta que mostra o painel define o título e o ícone.",
           "panel_require_admin": "Somente administradores podem alterar a aparência dos portões."
@@ -122,6 +124,14 @@
         "friday": "Sexta-feira",
         "saturday": "Sábado",
         "sunday": "Domingo"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Seguir o ajuste automático da câmera, como o app MyQ",
+        "adjust": "Sempre ajustar ao modelo da câmera e à conexão",
+        "camera": "Manter as configurações próprias da câmera",
+        "fixed": "Qualidade 3 a 20 quadros por segundo (versões anteriores)"
       }
     }
   },

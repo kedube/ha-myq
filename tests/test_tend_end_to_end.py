@@ -355,12 +355,16 @@ async def test_camera_video_and_sound_reach_a_local_reader(service):
         assert [login["CX_PASSWD"] for login in service.logins] == [
             "myQ.accessToken:synthetic-token"
         ] * 2
-        session_id = service.commands[3].split("|")[2]
+        audio = [command for command in service.commands if "-audio-" in command]
+        session_id = audio[0].split("|")[2]
         assert session_id.startswith("owner:")
-        assert service.commands == [
+        # The audio connection opens alongside the video, as the app's do.
+        assert [command for command in service.commands if command not in audio] == [
             "require-video-send|owner|9|",
             "start-video-receive|owner|9|",
             "modify-device|owner|QTY=3+FPS=20+SIZE=0+SAVE=0|",
+        ]
+        assert audio == [
             f"require-audio-send|owner|{session_id}|9|",
             f"start-audio-receive|owner|{session_id}|9|",
         ]

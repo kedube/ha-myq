@@ -601,6 +601,8 @@ class MyQTendCamera(MyQCameraBase):
                 raise CommandRejected("The camera is no longer available for live video")
             _, session.wakeup = live_wake_plan(details, features)
             session.camera_asleep = may_be_asleep(details)
+            # The picture it is asked for: as the app chooses, or as the option says.
+            session.details, session.picture = details, self.coordinator.live_picture
             if features is not None and MODE_OVERRIDE in features:
                 session.skip_modes = override_modes(details)[0]
             token = await self.coordinator.client.auth.access_token()

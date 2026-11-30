@@ -885,10 +885,49 @@ integration looks for the key anywhere in the first levels of the document.
    `accept-video-receive|<camera>|<mode>|`. For a UDP mode it names a relay as
    `rtp://<host>:<port>`.
 2. After the UDP rendezvous below: `start-video-receive|<account alias>|<mode>|`.
-   Once video comes, `modify-device|<account alias>|QTY=3+FPS=20+SIZE=0+SAVE=0|`.
    Mode 0 sends `start-video-receive` as soon as the camera accepts, then joins
-   the video channel.
+   the video channel. Once video comes, the picture may be set with
+   `modify-device|<account alias>|<settings>|` (see **Picture settings**).
 3. To stop: `stop-video-receive|<account alias>|<mode>|`, then logout.
+
+Every command of one live view carries the same `CorrelationID`: the app makes
+it once per view as `LOG-` and 28 random letters and digits, and uses it for
+each mode tried, the stops, the audio connection's commands and the picture
+settings.
+
+**Picture settings.** `modify-device` takes `+`-separated values: `QTY=<n>`
+(quality, a higher number is better), `FPS=<n>` (frames a second, one decimal
+place when not whole), `SIZE=<i>` (the position of a picture size in the
+camera's `cap.cam.resList`, whose entries have `id`, `w`, `h` and `descr`), and
+`SAVE=0`, which leaves the camera's own settings as they were. The app sends it
+on the first keyframe only when the camera's `settings.cam.videoAutoAdjust` is
+true; otherwise it sends nothing and the camera keeps its own `quality`, `fps`
+and `res` (a `resList` id). Its values depend on the model (`hw.platform`,
+`<maker>:<model>`) and on the way the video came: direct UDP (modes 8 and 9),
+the UDP relay (10 and 11), or the TLS channel (0). Values outside the camera's
+`qualityMin`–`qualityMax` and `fpsMin`–`fpsMax` are brought inside them, and
+`SIZE` is left out when no listed size has the width.
+
+| Models | Quality | Frames a second | Width |
+| --- | --- | --- | --- |
+| Built into openers: `Chicony-MSC528-I`, `-II`, `Chicony-SAV520-I`, `-II` | 3 | 20 direct, 15 otherwise | 1280 |
+| `Alpha-RTL8715AQD-I`, `PMX-RTL8735BDM-I`, `-II`, `ATEK-RTL8735BM-AL4-III` to `-VI`, `SPTEK-RTL8735BM-AL4-V`, `USI-RTL8735BM-AL4-VI`, `PMX-RTL8735BM-AL4-VII` to `-IX` | 3 direct, 2 otherwise | 20 | 1280 |
+| `GT-RTL8735BDM-II`, `-III`, `USI-RTL8735BM-AL4-I`, `-II` | 1 | 5 | 1152 |
+| `Imogen-II` | 5 | 20 direct, 15 otherwise | 320 |
+| `Imogen-A5`, `-A51`, `Imogen-X860-I`, `-IV`, `Imogen-AIT8328-I` to `-IV` | 2 | 20 direct, 15 otherwise | 1280 |
+| `Imogen-I` and battery cameras (`PMX-SAV524MT7686-STM-I` to `-IV`, `KDS-SAV524MT7686-CYPHS-I`, `-II`) | Nothing is sent | | |
+| Any other | 2 direct and over the relay, 1 over the TLS channel | 20 direct, 12 otherwise | 1280 |
+
+The app counts the frames that arrive every 5 seconds. For the opener-built
+models in the first row, it considers a step after every second count (every
+third when the video comes direct), comparing the frame rate that arrived with
+the rate the video's own headers give: 25% or more short lowers the quality by
+one (`modify-device|<account alias>|QTY=<n>+SAVE=0|`), 20% or more over raises it
+by one, within the listed range. Other TC models stay as they started. Without
+`settings.cam.videoAutoAdjust`, or `cap.cam`, in the document, this integration
+sends `QTY=3+FPS=20+SIZE=0+SAVE=0`. Its **Picture in TC camera live video**
+option can instead always use the app's choice and steps, send nothing, or
+always send those settings.
 
 **UDP rendezvous.** Video uses two consecutive local UDP ports: the first for
 video, the second for receiver reports. Setup packets start with `SDNK`, with
@@ -923,6 +962,9 @@ RTP packet (12-byte header) whose payload is a `w1` envelope:
 | 0–1 | `w1` |
 | 2–5 | Length of what follows the first 6 bytes, little-endian |
 | 6 | Flags: top three bits `001` mean encrypted |
+| 7 | The picture's size index in the camera's `resList` |
+| 8 | The camera's frames a second |
+| 9 | Flags |
 | 10– | Records, each a four-byte little-endian length and the data |
 
 An encrypted body is AES-128-CBC with PKCS#7 padding: a 16-byte IV, then the
@@ -986,7 +1028,7 @@ Each video frame's data, with big-endian lengths:
 | 2–5 | Length *n* of the source alias |
 | 6– | The source alias: the camera's, compared without regard to case |
 | 6+*n*–9+*n* | Length of the rest |
-| 10+*n*–13+*n* | Codec, size index, channel, and the key-frame bit |
+| 10+*n*–13+*n* | Codec, size index, frames a second, and the key-frame bit |
 | 14+*n*– | Records, each a four-byte little-endian length and H.264 data |
 
 The records are not encrypted: TLS is the only encryption.
@@ -995,9 +1037,10 @@ The records are not encrypted: TLS is the only encryption.
 
 A camera's audio is a media connection of its own on its signaling session. The
 camera's microphone arrives on it, and talkback is sent over it. The app opens
-it together with the video connection for every live view, and talks over that
-same connection; it mutes the sound by not playing it, and the camera keeps
-sending.
+it at the same time as the video connection for every live view, each trying
+its own modes, and talks over that same connection; it mutes the sound by not
+playing it, and the camera keeps sending. One audio request and one video
+request may be outstanding at once: their answers differ.
 
 1. `require-audio-send|<account alias>|<session id>|<mode>|` over action 411,
    where the session id is `<account alias>:<epoch milliseconds>`. The answer

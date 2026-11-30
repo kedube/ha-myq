@@ -90,6 +90,7 @@
           "poll_interval": "Interwał odpytywania (sekundy)",
           "enable_cameras": "Włącz wykrywanie kamer i ich obrazy",
           "live_sound": "Dźwięk w podglądzie na żywo kamer TC",
+          "live_picture": "Obraz w wideo na żywo z kamer TC",
           "panel_enabled": "Pokaż panel garażu w pasku bocznym",
           "panel_title": "Tytuł w pasku bocznym",
           "panel_icon": "Ikona w pasku bocznym",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Po wyłączeniu podgląd na żywo nie otwiera połączenia audio kamery. Głośnik kamery nadal działa.",
+          "live_picture": "O co wideo na żywo prosi kamerę TC. Obowiązuje tylko w danej sesji: zapisane ustawienia kamery, z których korzysta też aplikacja MyQ, się nie zmieniają.",
           "panel_enabled": "Bramy garażowe i kamery z tego konta są dodawane do panelu automatycznie.",
           "panel_title": "Przy kilku kontach MyQ tytuł i ikonę ustala pierwsze konto, które pokazuje panel.",
           "panel_require_admin": "Wygląd bram mogą zmieniać tylko administratorzy."
@@ -122,6 +124,14 @@
         "friday": "Piątek",
         "saturday": "Sobota",
         "sunday": "Niedziela"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Zgodnie z automatyczną regulacją kamery, jak w aplikacji MyQ",
+        "adjust": "Zawsze dopasowuj do modelu kamery i połączenia",
+        "camera": "Zachowaj własne ustawienia kamery",
+        "fixed": "Jakość 3 przy 20 klatkach na sekundę (wcześniejsze wersje)"
       }
     }
   },

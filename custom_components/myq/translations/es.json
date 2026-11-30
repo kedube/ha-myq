@@ -90,6 +90,7 @@
           "poll_interval": "Intervalo de sondeo (segundos)",
           "enable_cameras": "Habilitar el descubrimiento de cámaras y las imágenes",
           "live_sound": "Sonido en el vídeo en directo de cámaras TC",
+          "live_picture": "Imagen en el vídeo en directo de cámaras TC",
           "panel_enabled": "Mostrar el panel del garaje en la barra lateral",
           "panel_title": "Título en la barra lateral",
           "panel_icon": "Icono en la barra lateral",
@@ -97,6 +98,7 @@
         },
         "data_description": {
           "live_sound": "Si está desactivado, el vídeo en directo no abre la conexión de audio de la cámara. El altavoz de la cámara sigue funcionando.",
+          "live_picture": "Lo que el vídeo en directo pide a una cámara TC. Solo dura la sesión: los ajustes guardados de la cámara, que también usa la app MyQ, no cambian.",
           "panel_enabled": "Las puertas de garaje y las cámaras de esta cuenta se añaden al panel automáticamente.",
           "panel_title": "Con varias cuentas de MyQ, la primera cuenta que muestra el panel define su título e icono.",
           "panel_require_admin": "Solo los administradores pueden cambiar el aspecto de las puertas."
@@ -122,6 +124,14 @@
         "friday": "Viernes",
         "saturday": "Sábado",
         "sunday": "Domingo"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Seguir el ajuste automático de la cámara, como la app MyQ",
+        "adjust": "Ajustar siempre al modelo de cámara y a la conexión",
+        "camera": "Mantener los ajustes propios de la cámara",
+        "fixed": "Calidad 3 a 20 fotogramas por segundo (versiones anteriores)"
       }
     }
   },

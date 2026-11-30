@@ -11,7 +11,14 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .api.auth import Challenge, Login
 from .api.backoff import ServiceBackoff
@@ -34,9 +41,11 @@ from .api.errors import (
 from .api.firebase import REGISTRATION_FILE, FirebaseDebugAppCheckProvider, FirebaseRegistration
 from .api.http import Http
 from .api.oauth import OAuthSession, find_callback, ui_locale
+from .api.tend_quality import PICTURE_APP, PICTURE_CHOICES
 from .api.tokens import Tokens
 from .const import (
     CONF_ENABLE_CAMERAS,
+    CONF_LIVE_PICTURE,
     CONF_LIVE_SOUND,
     CONF_PANEL_ENABLED,
     CONF_PANEL_ICON,
@@ -460,6 +469,11 @@ class MyQFlow(ConfigFlow, domain=DOMAIN):
         return MyQOptionsFlow()
 
 
+def _picture(saved: object) -> str:
+    """The saved choice of picture, or the default when there is none or it is unknown."""
+    return saved if isinstance(saved, str) and saved in PICTURE_CHOICES else PICTURE_APP
+
+
 class MyQOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
@@ -488,6 +502,16 @@ class MyQOptionsFlow(OptionsFlow):
                         CONF_LIVE_SOUND,
                         default=self.config_entry.options.get(CONF_LIVE_SOUND, True),
                     ): bool,
+                    vol.Required(
+                        CONF_LIVE_PICTURE,
+                        default=_picture(self.config_entry.options.get(CONF_LIVE_PICTURE)),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(PICTURE_CHOICES),
+                            translation_key=CONF_LIVE_PICTURE,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Optional(CONF_PANEL_ENABLED, default=panel["panel_enabled"]): bool,
                     vol.Optional(CONF_PANEL_TITLE, default=panel["panel_title"]): str,
                     vol.Optional(CONF_PANEL_ICON, default=panel["panel_icon"]): str,

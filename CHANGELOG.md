@@ -5,6 +5,36 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- TC cameras are asked for the picture the MyQ app chooses. When a camera's own
+  video auto-adjust setting is on, it gets the quality, frame rate and size the
+  app uses for its model and for the way its video came: for a camera built into
+  an opener, 1280-wide pictures at 20 frames a second straight from the camera
+  and 15 through MyQ's relay or TLS channel. With the setting off it is asked
+  for nothing and keeps its own settings. Cameras built into openers then step
+  their quality down when frames go missing, and up when more arrive, as in the
+  app. A camera whose details do not say either way is asked for the same
+  settings as before.
+- A TC camera's audio connection opens at the same time as its video, as in the
+  MyQ app, instead of after the first video.
+- All of a live view's commands carry one correlation ID, as the app's do, and
+  the account's camera service connection sends a keepalive every 35 seconds,
+  as the app does, instead of every 20.
+
+### Added
+
+- **Picture in TC camera live video**, in the integration's options, chooses
+  what live video asks the account's TC cameras for: as the MyQ app (the
+  default), always adjusted for the camera's model and connection, the camera's
+  own settings, or the settings earlier releases asked for. It lasts for each
+  session only and never changes the camera's saved settings.
+- Diagnostics show each camera's listed picture sizes, quality and frame-rate
+  ranges, its auto-adjust setting and its own picture settings (`video_quality`).
+  A TC live view's transport shows the picture settings sent, the frame rate and
+  picture size the video says the camera sends, and, for cameras built into
+  openers, the quality reached and the frames a second that arrived.
+
 ## [0.39] - 2026-11-29
 
 ### Fixed

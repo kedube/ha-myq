@@ -29,6 +29,8 @@ MIN_POLL_INTERVAL = 60
 CONF_ENABLE_CAMERAS = "enable_cameras"
 # A TC camera's live video opens the camera's audio connection for its sound.
 CONF_LIVE_SOUND = "live_sound"
+# What a TC camera's live video asks the camera for (api/tend_quality.PICTURE_*).
+CONF_LIVE_PICTURE = "live_picture"
 CONF_PANEL_ENABLED = "panel_enabled"
 CONF_PANEL_TITLE = "panel_title"
 CONF_PANEL_ICON = "panel_icon"

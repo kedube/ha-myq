@@ -15,6 +15,7 @@ from custom_components.myq.api.tend_channel import (
     channel_address,
     channel_audio,
     channel_records,
+    channel_video_header,
 )
 
 SENDER = b"S" * 16
@@ -28,7 +29,7 @@ async def until(condition):
 
 def media(records, source=b"owner:camera", command=5):
     body = b"".join(struct.pack("<I", len(record)) + record for record in records)
-    data = bytes([0x01, 0x10, 0x00, 0x01]) + body  # codec, size index, channel, key frame
+    data = bytes([0x01, 0x10, 0x14, 0x01]) + body  # codec, size index, frames a second, key
     return (
         bytes([command, 0])
         + struct.pack(">I", len(source))
@@ -91,6 +92,12 @@ def test_channel_records_follow_the_server_relay_layout():
     assert channel_records(raw + data, sources) == [b"abc"]
 
 
+def test_a_video_messages_header_gives_the_cameras_picture_size_and_frame_rate():
+    assert channel_video_header(media([b"record"])) == (0x10, 20)
+    longer = media([b"record"], b"owner:a-much-longer-camera-name")
+    assert channel_video_header(longer) == (0x10, 20)
+
+
 @pytest.fixture
 def channel(monkeypatch):
     records, ended = [], []
@@ -124,6 +131,8 @@ async def test_channel_joins_with_the_login_identity_and_relays_records(channel)
     reader.feed_data(Frame(413, data=media([frame], b"intruder")).encode())
     await until(lambda: receiver.unreadable >= 1)
     assert records == [frame] and receiver.packets == 2
+    # The latest video header's picture size and frame rate, kept for the view.
+    assert (receiver.size_index, receiver.camera_fps) == (0x10, 20)
     await receiver.close()
     logout = writer.write.call_args_list[-1].args[0]
     assert struct.unpack_from("<H", logout, 13)[0] == 408
