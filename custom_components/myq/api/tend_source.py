@@ -193,6 +193,10 @@ class _Reader:
 AudioCallback = Callable[[int, bytes, int | None], None]
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
 class TendSource:
     """A loopback MPEG-TS address backed by one shared camera session."""
 
@@ -222,7 +226,7 @@ class TendSource:
         # The session's transport stream: one writer, the audio it carries.
         self._mux = TsMuxer()
         self._audio = LiveAudio()
-        self._opened = 0.0  # When the session opened, to time the start of its sound.
+        self._opened = 0.0  # When the session opened.
         self._video_pts: int | None = None
         self._picture_sliced = False  # The open picture already holds a slice.
         self._idle: asyncio.TimerHandle | None = None
@@ -274,6 +278,10 @@ class TendSource:
         # go2rtc answers a WebRTC offer only once it has read the stream's tracks.
         self._asked = 0.0
         self._begun: float | None = None  # When the start under way began.
+        # When Home Assistant first asked for the stream's address, and when a player
+        # first connected to it: what came before the integration was asked for video.
+        self.address_given_at: str | None = None
+        self.first_reader_at: str | None = None
         self.start_seconds: float | None = None
         self.first_video_after: float | None = None
 
@@ -293,6 +301,8 @@ class TendSource:
         begun = self._begun if self._start is not None else None
         return {
             "address_served": self._url is not None,
+            "address_given_at": self.address_given_at,
+            "first_reader_at": self.first_reader_at,
             "session_open": self._session is not None,
             "starting": self._start is not None,
             # Seconds the start under way has run: it fails after START_TIMEOUT.
@@ -353,6 +363,7 @@ class TendSource:
                     await runner.cleanup()
                     raise
                 self._runner, self._url = runner, f"http://127.0.0.1:{port}{path}"
+                self.address_given_at = _now()
             return self._url
 
     async def _serve(self, request: web.Request) -> web.StreamResponse:
@@ -385,6 +396,8 @@ class TendSource:
         that gives up waiting (Home Assistant's stream worker does after 30 seconds)
         leaves the start running, and its retry joins the same one.
         """
+        if self.first_reader_at is None:
+            self.first_reader_at = _now()
         while self._session is None:
             if self._closed:
                 raise CannotConnect("The camera stream is closed")
@@ -531,7 +544,9 @@ class TendSource:
         if not placed:
             return
         if self.audio_started_after is None:
-            self.audio_started_after = round(max(0.0, time.monotonic() - self._opened), 1)
+            # From when the start was asked for, as first_video_after: the audio opens
+            # alongside the video, so its first frames can come before the session has.
+            self.audio_started_after = round(max(0.0, time.monotonic() - self._asked), 1)
         self.audio_codec = CODEC_NAMES.get(codec)
         self.audio_packets += len(placed)
         chunk = b"".join(self._mux.audio(pts, packet) for pts, packet in placed)

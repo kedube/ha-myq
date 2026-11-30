@@ -629,7 +629,8 @@ creating or deleting notification rules are done in the MyQ app.
   speaker capabilities (talkback, codecs, stored sounds, and whether it has a
   Speaker), the result of the last live-video wake-up, the account's live-video
   feature flags and the device list's version, a camera's listed picture sizes and its own picture settings,
-  which video and audio modes a TC camera tried and which ones it used, the
+  when Home Assistant first asked for a TC camera's stream and when a player
+  first connected to it, which video and audio modes a TC camera tried and which ones it used, the
   picture settings it was asked for, which way its video comes and how many video packets went missing or
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took
   to begin, how many players were told of the sound when they started, the

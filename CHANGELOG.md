@@ -44,7 +44,14 @@ All notable changes to this project are documented here. The format follows
   aren't paired with an opener.
 - A camera's firmware update shows MyQ's release notes.
 - Diagnostics show the device list's version and any failed read of these new
-  settings.
+  settings, and for a TC camera when Home Assistant first asked for its stream
+  and when a player first connected to it.
+
+### Fixed
+
+- A TC camera's `audio_started_after` in diagnostics counts from when the video
+  was asked for. When the camera's sound came before its video, it showed the
+  host's uptime instead.
 
 ## [0.40] - 2026-11-30
 

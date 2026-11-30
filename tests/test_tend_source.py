@@ -835,6 +835,8 @@ async def test_status_reports_counts_and_no_addresses(source):
     served, camera, http = source
     assert served.status() == {
         "address_served": False,
+        "address_given_at": None,
+        "first_reader_at": None,
         "session_open": False,
         "starting": False,
         "starting_for": None,
@@ -1093,3 +1095,39 @@ async def test_served_stream_carries_decodable_sound(source):
     async with asyncio.timeout(10):
         names, channels, samples = await reading
     assert names == ["h264", "opus"] and channels == 1 and samples >= 10 * 960
+
+
+async def test_audio_before_the_session_opens_is_timed_from_the_start(socket_enabled):
+    """The audio opens alongside the video, so a frame can come before the session."""
+    from custom_components.myq.api import tend_source
+
+    session = FakeSession()
+
+    async def open_with_early_audio(on_video, on_audio):
+        on_audio(2, b"\xff" * 160, 1)
+        return session
+
+    camera = Camera()
+    served = TendSource(open_with_early_audio, camera.closed, camera.stopped.append)
+    try:
+        async with aiohttp.ClientSession() as http, http.get(await served.url()):
+            await until(lambda: served.session is session)
+        started = served.status()["audio_started_after"]
+        assert started is not None and 0 <= started < tend_source.START_TIMEOUT
+    finally:
+        await served.close()
+
+
+async def test_the_first_address_and_player_are_timed(source):
+    """What came before the first start: when HA was given the address, and when a
+    player first connected."""
+    served, camera, http = source
+    url = await served.url()
+    given = served.status()["address_given_at"]
+    assert given is not None and served.status()["first_reader_at"] is None
+    await served.url()
+    assert served.status()["address_given_at"] == given  # The first time only.
+    async with http.get(url):
+        await until(lambda: served.readers == 1)
+    first = served.status()["first_reader_at"]
+    assert first is not None and first >= given
