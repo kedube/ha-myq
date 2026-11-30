@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.41] - 2026-11-30
+
 ### Changed
 
 - Doors and gates open and close the way the MyQ phone app sends it, on MyQ's
