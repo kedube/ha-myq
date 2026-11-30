@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.47] - 2026-11-30
+
 ### Added
 
 - A talk's diagnostics show how long its sound waited in Home Assistant before
