@@ -455,3 +455,28 @@ async def test_a_live_talk_needs_a_camera_that_talks(hass, speaker):
     with pytest.raises(CommandRejected, match="unavailable"):
         await entity.async_start_live_talk()
     assert FakeTalk.instances == []
+
+
+async def test_a_live_talk_says_what_stopped_it(hass, speaker):
+    entity = hass.data[DATA_COMPONENT].get_entity(speaker.entity_id)
+    first, second = [], []
+    _, task = await entity.async_start_live_talk(first.append)
+    _, other = await entity.async_start_live_talk(second.append)
+    assert task.done() and first == ["stopped: another talk"]
+    await hass.services.async_call(
+        "media_player", "media_stop", {"entity_id": speaker.entity_id}, blocking=True
+    )
+    assert other.done() and second == ["stopped: media stop"]
+
+
+async def test_a_live_talk_that_fails_says_why(hass, speaker, monkeypatch):
+    async def broken(self, sequence, frame):
+        raise CannotConnect("The audio connection closed")
+
+    monkeypatch.setattr(FakeTalk, "send_frame", broken)
+    entity = hass.data[DATA_COMPONENT].get_entity(speaker.entity_id)
+    ended = []
+    live, task = await entity.async_start_live_talk(ended.append)
+    live.feed(microphone(0.2))
+    await asyncio.wait_for(task, 2)
+    assert ended == ["failed: The audio connection closed"]

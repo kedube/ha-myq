@@ -201,9 +201,13 @@ Live video takes one of two paths in `camera.py`:
   The handler stays registered until the browser unsubscribes, so audio already on
   its way is not logged as an error. `MyQTalkView` (`POST /api/myq/talk/<speaker>`)
   takes the same audio as a request body, for go2rtc's `exec` backchannel behind
-  Frigate's talk button. It opens the talk only once the body brings sound, and
-  ends it when the body ends or breaks, after `IDLE_SECONDS` with no audio, or
-  after `MAX_POSTED_TALK_SECONDS`. In the browser, `frontend/talk.js` holds the
+  Frigate's talk button. It opens the talk only once the body brings sound, which
+  it waits `FIRST_AUDIO_SECONDS` for (go2rtc runs the command as soon as talk is
+  turned on), and ends it when the body ends or breaks, after `IDLE_SECONDS` with
+  no audio, or after `MAX_POSTED_TALK_SECONDS`. Each Speaker's `TalkStats`, kept
+  in `coordinator.talk_stats`, holds its recent talks for diagnostics: the
+  callers record their own reasons for ending a talk, and `async_start_live_talk`'s
+  `on_end` adds a failure or what stopped it. In the browser, `frontend/talk.js` holds the
   microphone code (`TendTalk`, with `talk-worklet.js` downsampling to 16 kHz) and
   the WebRTC route's own view (`WebRtcView`). The live view card loads the same
   module from `/myq/talk.js`. The panel payload's `talk` (cameras) and

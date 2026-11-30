@@ -9,6 +9,7 @@ from aiohttp import StreamReader
 
 from custom_components.myq import live_talk
 from custom_components.myq.api.errors import CannotConnect
+from custom_components.myq.diagnostics import async_get_config_entry_diagnostics
 
 from .test_media_player import FakeSession, FakeTalk, microphone, speaker  # noqa: F401
 
@@ -22,6 +23,11 @@ async def subscribe(client, entity_id):
 async def next_event(client):
     async with asyncio.timeout(2):
         return (await client.receive_json())["event"]
+
+
+def talks(fixture):
+    """The Speaker's talk diagnostics."""
+    return fixture.coordinator.talk_stats[fixture.device.key].summary()
 
 
 async def test_the_browser_talks_until_it_lets_go(hass, speaker, hass_ws_client):  # noqa: F811
@@ -43,6 +49,11 @@ async def test_the_browser_talks_until_it_lets_go(hass, speaker, hass_ws_client)
     assert talk.closed
     assert talk.frames == list(range(10)) and talk.ended
     FakeSession.instances[0].close.assert_awaited_once()
+    [record] = talks(speaker)["recent_talks"]
+    assert record["from"] == "browser" and record["ended"] == "released"
+    assert record["audio_seconds"] == 0.2 and record["frames_dropped"] == 0
+    assert record["listening_after"] is not None and record["seconds"] is not None
+    assert record["waited_for_audio"] is None
 
 
 async def test_a_talk_ends_by_itself_after_its_limit(
@@ -57,6 +68,7 @@ async def test_a_talk_ends_by_itself_after_its_limit(
     assert (await next_event(client))["type"] == "ready"
     assert await next_event(client) == {"type": "ended"}
     assert FakeTalk.instances[0].ended
+    assert talks(speaker)["recent_talks"][0]["ended"] == "time limit"
     # Audio still on its way reaches a handler until the browser unsubscribes.
     await client.send_json_auto_id({"type": "unsubscribe_events", "subscription": result["id"]})
     assert (await client.receive_json())["success"]
@@ -71,6 +83,9 @@ async def test_a_talk_that_cannot_start_says_why(hass, speaker, hass_ws_client):
         "message": "The camera did not answer the talkback request",
     }
     assert FakeTalk.instances[0].closed
+    [record] = talks(speaker)["recent_talks"]
+    assert record["ended"] == "could not start: The camera did not answer the talkback request"
+    assert record["listening_after"] is None
 
 
 async def test_letting_go_while_the_camera_is_asked_stops_the_talk(
@@ -95,6 +110,9 @@ async def test_letting_go_while_the_camera_is_asked_stops_the_talk(
     talk = FakeTalk.instances[0]
     assert talk.closed and not hasattr(talk, "ended")
     assert hass.states.get(speaker.entity_id).state == "idle"
+    [record] = talks(speaker)["recent_talks"]
+    assert record["ended"] == "released before the camera listened"
+    assert record["listening_after"] is None and record["seconds"] is not None
 
 
 @pytest.mark.parametrize("entity_id", ["media_player.not_myq", "camera.anything"])
@@ -145,6 +163,35 @@ async def test_a_posted_microphone_talks_until_its_body_ends(
     await hass.async_block_till_done()
     talk = FakeTalk.instances[0]
     assert talk.frames == list(range(10)) and talk.ended and talk.closed  # 0.2 s
+    [record] = talks(speaker)["recent_talks"]
+    assert record["from"] == "posted" and record["ended"] == "the sender stopped"
+    assert record["audio_seconds"] == 0.2 and record["waited_for_audio"] is not None
+    data = await async_get_config_entry_diagnostics(hass, speaker.entry)
+    assert data["devices"][0]["talks"]["recent_talks"] == [record]
+
+
+async def test_a_posted_talk_waits_for_its_first_audio(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+    monkeypatch,
+):
+    # go2rtc runs the command as soon as talk is turned on; the browser's connection
+    # that carries the microphone may take longer than a pause in the audio may.
+    monkeypatch.setattr(live_talk, "IDLE_SECONDS", 0.05)
+    client = await hass_client()
+
+    async def body():
+        audio = microphone(0.2)
+        yield audio[:1]  # The request is on its way; not a whole sample yet.
+        await asyncio.sleep(0.2)
+        yield audio[1:]
+
+    response = await client.post(talk_url(speaker.entity_id), data=body())
+    assert response.status == 204
+    await hass.async_block_till_done()
+    assert FakeTalk.instances[0].frames == list(range(10))
+    assert talks(speaker)["recent_talks"][0]["waited_for_audio"] >= 0.2
 
 
 async def test_a_post_without_sound_opens_no_talk(hass, speaker, hass_client):  # noqa: F811
@@ -153,6 +200,9 @@ async def test_a_post_without_sound_opens_no_talk(hass, speaker, hass_client):  
     response = await client.post(talk_url(speaker.entity_id), data=b"")
     assert response.status == 204
     assert FakeTalk.instances == []
+    summary = talks(speaker)
+    assert summary["recent_talks"] == [] and summary["posted_without_audio"] == 1
+    assert summary["recent_posted_without_audio"][0]["ended"] == "the sender stopped"
 
 
 async def test_a_posted_talk_that_cannot_start_says_why(hass, speaker, hass_client):  # noqa: F811
@@ -161,6 +211,9 @@ async def test_a_posted_talk_that_cannot_start_says_why(hass, speaker, hass_clie
     response = await client.post(talk_url(speaker.entity_id), data=microphone(0.1))
     assert response.status == 503
     assert (await response.json())["message"] == "The camera did not answer the talkback request"
+    assert talks(speaker)["recent_talks"][0]["ended"] == (
+        "could not start: The camera did not answer the talkback request"
+    )
 
 
 @pytest.mark.parametrize("entity_id", ["media_player.not_myq", "camera.anything", "bad id"])
@@ -201,11 +254,15 @@ async def test_a_posted_body_is_read_in_whole_samples_until_it_stalls(monkeypatc
     content.feed_data(b"\x04")
     assert await body.read() == b"\x03\x04"
     assert await body.read() == b""  # Nothing more within IDLE_SECONDS: the talk ends.
+    assert body.ended == "no audio for 0.05 s"
     content.feed_eof()
     assert await body.read() == b""
+    assert body.ended == "the sender stopped"
     broken = StreamReader(MagicMock(), 2**16, loop=asyncio.get_running_loop())
     broken.set_exception(ConnectionResetError("Connection lost"))
-    assert await live_talk._Body(broken).read() == b""
+    broken_body = live_talk._Body(broken)
+    assert await broken_body.read() == b""
+    assert broken_body.ended == "the sender's connection broke"
 
 
 async def test_a_posted_talk_ends_at_its_limit_while_the_sender_still_sends(
@@ -234,3 +291,4 @@ async def test_a_posted_talk_ends_at_its_limit_while_the_sender_still_sends(
     talk = FakeTalk.instances[0]
     assert talk.ended and talk.closed
     assert sent < 200
+    assert talks(speaker)["recent_talks"][0]["ended"] == "time limit"

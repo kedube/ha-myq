@@ -60,6 +60,11 @@ async def async_get_config_entry_diagnostics(hass, entry):
                 if details
                 else None
             ),
+            # The Speaker's recent talks from a microphone (the panel, a card, or posted by
+            # a player such as Frigate's go2rtc), and posted talks that brought no audio.
+            "talks": stats.summary()
+            if (stats := getattr(coordinator, "talk_stats", {}).get(device.key)) is not None
+            else None,
             # Where the device document lists video modes that fail (key path only).
             "override_modes_path": override_modes(details)[1] if details else None,
             "last_wake": getattr(video, "wakes", {}).get(device.key),

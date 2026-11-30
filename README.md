@@ -116,7 +116,10 @@ cameras are added automatically. Administrators can customize the door drawings
 open-door warning time and require command confirmation. These preferences are
 shared with every viewer. A door is drawn closed, open, moving, or partly open
 when MyQ reports it stopped partway. MyQ does not report how far, so a partly
-open door is drawn between open and closed.
+open door is drawn between open and closed. On a narrow screen with three or
+more doors the panel shows compact cards; the layout button at the top
+(**Compact view**) switches to full cards, with the camera view and its
+hold-to-talk button.
 
 The **MyQ garage door** dashboard card is available whether or not the sidebar
 is shown. Pick it in the card picker, or add it in YAML:

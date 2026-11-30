@@ -214,6 +214,8 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self.live_sessions: dict[str, Any] = {}
         # Device key -> the TC camera's local stream source, for diagnostics.
         self.video_sources: dict[str, Any] = {}
+        # Device key -> its Speaker's recent talks from a microphone (live_talk.TalkStats).
+        self.talk_stats: dict[str, Any] = {}
         self._tracked_accessories: set[str] = set()
         self._accessory_cache: dict[str, tuple[float, tuple[Accessory, ...]]] = {}
         self._access_cache: tuple[float, dict[str, AccountAccess]] | None = None

@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A camera's diagnostics show its Speaker's recent talks from a microphone:
+  when each began, whether it came from a browser or was posted by a player such
+  as Frigate, how long the camera took to listen, how much sound came and why
+  it ended. Talk requests that brought no sound are counted, with why each
+  ended.
+- The user guide shows how to check talking from Frigate without the browser,
+  by sending a tone from Frigate's container, and that a phone's compact panel
+  cards have no talk button.
+
+### Changed
+
+- A talk posted to `/api/myq/talk` waits up to a minute for its first sound,
+  rather than 5 seconds. go2rtc sends the request as soon as Frigate's talk
+  button is turned on, before the browser's connection may carry any sound.
+
+### Fixed
+
+- The Frigate talk example names Frigate's FFmpeg by its full path. go2rtc in
+  Frigate's container doesn't find `ffmpeg` by name, and talk then did nothing
+  or failed with `exec: Stdin already set`.
+
 ## [0.44] - 2026-11-30
 
 ### Added

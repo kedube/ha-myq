@@ -86,6 +86,7 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
     def __init__(self, coordinator, device) -> None:
         super().__init__(coordinator, device, "speaker")
         self._talk: asyncio.Task | None = None
+        self._stopping: str | None = None  # What is stopping the talk in progress.
 
     @property
     def _can_control(self) -> bool:
@@ -165,7 +166,7 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
         if device is None or not self.available:
             raise myq_error(CommandRejected("The camera's speaker is unavailable"))
         # Something new replaces what is playing.
-        await self.async_media_stop()
+        await self._stop_talk("another sound")
         try:
             if media_id.startswith(TRACK):
                 track_id = media_id.removeprefix(TRACK)
@@ -251,26 +252,29 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
             finally:
                 await self.coordinator.async_release_live(session)
 
-    async def async_start_live_talk(self) -> tuple[LiveTalk, asyncio.Task]:
+    async def async_start_live_talk(
+        self, on_end: Callable[[str], None] | None = None
+    ) -> tuple[LiveTalk, asyncio.Task]:
         """Start talking from a microphone, as the app's push-to-talk: once the camera
         listens, the talk takes the microphone's audio until it is finished.
 
         Anything playing is stopped first. Returns the talk and the task sending it,
-        which ends once the talk is finished, stopped or fails.
+        which ends once the talk is finished, stopped or fails. ``on_end`` is told why
+        a talk that had begun ended by itself: failed, or stopped by something else.
         """
         device = self.device
         if device is None or not self.available:
             raise CommandRejected("The camera's speaker is unavailable")
         if not _talks(device, self.camera_details):
             raise CommandRejected("This camera can only play its stored sounds")
-        await self.async_media_stop()
+        await self._stop_talk("another talk")
 
         async def live(talk: Talkback, codec: str) -> tuple[LiveTalk, Callable[[], Awaitable]]:
             microphone = LiveTalk(talk, codec)
             return microphone, microphone.run
 
         try:
-            return await self._start_talk(device, live)
+            return await self._start_talk(device, live, on_end)
         except AuthenticationError:
             self.coordinator.config_entry.async_start_reauth(self.hass)
             raise
@@ -279,11 +283,13 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
         self,
         device: Device,
         prepare: Callable[[Talkback, str], Awaitable[tuple[T, Callable[[], Awaitable]]]],
+        on_end: Callable[[str], None] | None = None,
     ) -> tuple[T, asyncio.Task]:
         """Open the talk before returning, so a failure reaches the caller; send in a task.
 
         prepare() gets the open talk and its codec, and returns what the caller gets
-        back with the task, and what sends the audio.
+        back with the task, and what sends the audio. on_end() is told why the talk
+        ended, if it fails or is stopped once begun.
         """
         opened: asyncio.Future[T] = asyncio.get_running_loop().create_future()
 
@@ -315,7 +321,12 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
                         opened.set_exception(err)
                 elif isinstance(err, MyQError):
                     _LOGGER.warning("MyQ camera talkback ended: %s", err)
-                elif not isinstance(err, asyncio.CancelledError):
+                    if on_end is not None:
+                        on_end(f"failed: {err}")
+                elif isinstance(err, asyncio.CancelledError):
+                    if on_end is not None:
+                        on_end(f"stopped: {self._stopping or 'cancelled'}")
+                else:
                     raise
             finally:
                 if self._talk is asyncio.current_task():
@@ -327,25 +338,33 @@ class MyQCameraSpeaker(MyQEntity, MediaPlayerEntity):
         try:
             return await opened, task
         except asyncio.CancelledError:
-            await self.async_media_stop()
+            await self._stop_talk("cancelled")
             raise
 
     async def async_media_stop(self) -> None:
         """Stop a talk in progress; the camera is sent STOP and the connection closed."""
+        await self._stop_talk("media stop")
+
+    async def _stop_talk(self, reason: str) -> None:
+        """Stop a talk in progress; ``reason`` is what its diagnostics say stopped it."""
         task, self._talk = self._talk, None
         if task is not None and not task.done():
+            self._stopping = reason
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            try:
+                await asyncio.gather(task, return_exceptions=True)
+            finally:
+                self._stopping = None
         self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
-        await self.async_media_stop()
+        await self._stop_talk("removed")
         await super().async_will_remove_from_hass()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         if not self.available and self._talk is not None:
-            self.hass.async_create_task(self.async_media_stop(), "stop MyQ camera talkback")
+            self.hass.async_create_task(self._stop_talk("unavailable"), "stop MyQ camera talkback")
         super()._handle_coordinator_update()
 
 

@@ -464,6 +464,10 @@ for users allowed to control the camera.
   browser's echo cancellation keeps the camera's own sound out of the
   microphone.
 - Browsers allow microphone access only over HTTPS or on localhost.
+- On a narrow screen with three or more doors, the panel shows compact cards.
+  A compact card's camera opens Home Assistant's camera dialog, which has no
+  **Hold to talk**. The layout button at the top of the panel (**Compact
+  view**) switches to full cards; each browser keeps its own choice.
 
 The **MyQ live view** card talks too. It loads automatically; add it to a
 dashboard and choose the camera in the card editor, then the camera's speaker
@@ -515,23 +519,49 @@ go2rtc:
     garage:
       - rtsp://172.17.0.1:18554/myq_<serial>_camera
       - "ffmpeg:garage#audio=aac"
-      - 'exec:ffmpeg -hide_banner -loglevel error -fflags nobuffer -f alaw -ar 8000 -ac 1 -i - -f s16le -ar 16000 -ac 1 -flush_packets 1 -method POST -headers "Authorization: Bearer <token>" http://172.17.0.1:8123/api/myq/talk/media_player.garage_camera_speaker#backchannel=1#audio=alaw/8000'
+      - 'exec:/usr/lib/ffmpeg/8.0/bin/ffmpeg -hide_banner -loglevel error -fflags nobuffer -f alaw -ar 8000 -ac 1 -i - -f s16le -ar 16000 -ac 1 -flush_packets 1 -method POST -headers "Authorization: Bearer <token>" http://172.17.0.1:8123/api/myq/talk/media_player.garage_camera_speaker#backchannel=1#audio=alaw/8000'
 ```
+
+go2rtc in Frigate's container does not find `ffmpeg` by name, so the command
+names Frigate's own FFmpeg by its full path: `/usr/lib/ffmpeg/8.0/bin/ffmpeg`
+in Frigate 0.18. `ls /usr/lib/ffmpeg` in the container lists the versions the
+image includes.
 
 The browser sends G.711 (`alaw/8000`); FFmpeg turns it into the 16 kHz 16-bit
 mono PCM the integration takes. The camera is asked to listen only once sound
-arrives, so Frigate checking the stream does not open it. A talk ends when
-Frigate's talk button is turned off, when no audio has arrived for 5 seconds
-(Frigate sends silence too while the button is on), after 5 minutes, or when
-another talk takes the Speaker. While it lasts, the Speaker
-plays nothing else.
+arrives, so Frigate checking the stream does not open it. go2rtc runs the
+command as soon as talk is turned on, so the request waits up to a minute for
+the browser's first sound. A talk ends when Frigate's talk button is turned off,
+when no audio has arrived for 5 seconds (Frigate sends silence too while the
+button is on), after 5 minutes, or when another talk takes the Speaker. While it
+lasts, the Speaker plays nothing else, and it shows **Playing**.
 
-go2rtc's `exec` source carries one talk connection at a time, and it lets go of
-one only once it notices the connection has closed, which can take a few
-seconds. A talk started before then, or while another browser or device is
-talking through the same stream, fails: Frigate shows an error and turns talk
-off, and the browser's console shows `exec: Stdin already set`. Wait a few
-seconds and turn talk on again.
+go2rtc runs the command again whenever it exits. If the command cannot start,
+for example because FFmpeg is not named by its full path, go2rtc keeps trying:
+talk does nothing, or Frigate shows an error and turns talk off with
+`exec: Stdin already set` in the browser's console, and go2rtc's log in Frigate
+says why the command failed. The same error comes while another browser or
+device is talking through the same stream, or for a few seconds after a talk
+ends: go2rtc's `exec` source carries one talk at a time.
+
+To check the way from Frigate to Home Assistant without the browser, send a
+10-second tone from Frigate's container, with the same token, address and
+entity ID (`frigate` is the container's name):
+
+```sh
+docker exec frigate /usr/lib/ffmpeg/8.0/bin/ffmpeg -v error -f lavfi -i sine=frequency=600:duration=10 -f s16le -ar 16000 -ac 1 /tmp/tone.raw
+docker exec frigate curl -sS -o /dev/null -w '%{http_code}\n' --limit-rate 32000 -H "Authorization: Bearer <token>" --data-binary @/tmp/tone.raw http://172.17.0.1:8123/api/myq/talk/media_player.garage_camera_speaker
+```
+
+The camera plays the tone and `curl` prints `204`. `401` means Home Assistant
+did not accept the token, or its user may not control the Speaker; `404` that
+no MyQ Speaker has that entity ID; `409` or `503` that the camera could not
+take the talk. If the tone plays but Frigate's talk button stays silent, the
+browser's microphone is not reaching go2rtc: Frigate's talk goes over WebRTC,
+so check that WebRTC works in Frigate (`chrome://webrtc-internals` in Chrome
+shows whether the microphone's connection connects and sends audio). The
+camera's diagnostics list its recent talks and the requests that brought no
+sound (`talks`).
 
 ### Speaker
 
@@ -678,8 +708,10 @@ creating or deleting notification rules are done in the MyQ app.
   picture settings it was asked for, which way its video comes and how many video packets went missing or
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took
   to begin, how many players were told of the sound when they started, the
-  last live-video error, and the camera status connection's recent sign-in
-  attempts. They leave out tokens, names, serial numbers, account IDs,
+  last live-video error, a Speaker's recent talks from a microphone (when each
+  began, how long the camera took to listen, how much sound came and why it
+  ended) and talk requests that brought no sound, and the camera status
+  connection's recent sign-in attempts. They leave out tokens, names, serial numbers, account IDs,
   addresses and camera payloads.
 - **Tokens** are stored in Home Assistant's configuration entry storage and are
   included in backups. Passwords, debug tokens and verification codes are not
