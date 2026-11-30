@@ -178,6 +178,35 @@ def test_timeline_returns_to_arrival_time_after_a_pause():
     assert audio.packets(OPUS, packet, None, late) == [(late, packet)]
 
 
+def test_audio_held_back_by_a_pause_never_moves_the_timeline_back():
+    audio = LiveAudio()
+    packet = opus_packets(1)[0]
+    audio.packets(OPUS, packet, None, CLOCK)
+    # After a 5-second pause, 30 frames the camera held back arrive at once.
+    late = CLOCK + 5 * CLOCK
+    burst = [audio.packets(OPUS, packet, None, late) for _ in range(30)]
+    times = [pts for placed in burst for pts, _ in placed]
+    allowed = MAX_DRIFT // FRAME + 1  # As many as fit within MAX_DRIFT of the arrival.
+    assert times == [late + index * FRAME for index in range(allowed)]
+    assert audio.skipped == 30 - allowed and audio.dropped == 0
+    # Once the arrival time catches up, the audio is carried again, later still.
+    later = late + CLOCK
+    assert audio.packets(OPUS, packet, None, later) == [(later, packet)]
+
+
+def test_a_new_session_continues_the_last_ones_timeline():
+    previous = LiveAudio()
+    packet = opus_packets(1)[0]
+    for _ in range(10):
+        previous.packets(OPUS, packet, None, CLOCK)  # A burst: the timeline runs ahead.
+    assert previous.end == CLOCK + 10 * FRAME
+    audio = LiveAudio(previous.end)
+    assert audio.silence(CLOCK + FRAME) == []  # Already covered by the last session.
+    assert audio.packets(OPUS, packet, 1, CLOCK + 2 * FRAME) == [(CLOCK + 10 * FRAME, packet)]
+    # Long after it ended, the new session starts at its own arrival time.
+    assert LiveAudio(previous.end).silence(CLOCK + CLOCK) == [(CLOCK + CLOCK, SILENCE)]
+
+
 def test_only_the_first_codec_heard_is_carried():
     audio = LiveAudio()
     assert audio.packets(1, b"\x00" * 640, None, CLOCK) == []  # LPCM: not carried.

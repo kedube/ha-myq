@@ -861,6 +861,7 @@ async def test_status_reports_counts_and_no_addresses(source):
         "audio_packets": 0,
         "audio_codec": None,
         "audio_dropped": 0,
+        "audio_skipped": 0,
         "audio_started_after": None,
         "media_path": None,
         "camera_datagrams": None,

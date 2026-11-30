@@ -175,7 +175,11 @@ Live video takes one of two paths in `camera.py`:
   re-encodes G.711). Every reader starts at its first keyframe, led by the PAT,
   PMT, SPS and PPS. go2rtc reads only the first PMT, so the PMT lists the audio
   while the camera's audio connection is still opening, and the audio carries
-  20 ms Opus silence until the camera's sound continues its timeline. go2rtc and
+  20 ms Opus silence until the camera's sound continues its timeline. The
+  audio's times never go back: a packet that would put the timeline more than
+  250 ms ahead of its arrival, as the sound held back during a pause does when
+  it arrives at once, is left out, and a new session's audio goes on from where
+  the last one's ended. go2rtc and
   the stream worker both read the stream. The source owns the
   camera session, shares it among readers, and closes it 15 seconds after the
   last one leaves. A session that delivers no record within

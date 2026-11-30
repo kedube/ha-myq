@@ -334,6 +334,9 @@ class TendSource:
             "audio_packets": self.audio_packets,
             "audio_codec": self.audio_codec,
             "audio_dropped": self._audio.dropped,
+            # Packets left out because the audio was already 250 ms ahead of their
+            # arrival, as the sound held back during a pause is when it all arrives.
+            "audio_skipped": self._audio.skipped,
             "audio_started_after": self.audio_started_after,
             **_media_counts(media),
             "transport": transport if isinstance(transport, dict) else self.last_transport,
@@ -426,8 +429,10 @@ class TendSource:
         asked = self._begun = time.monotonic()
         try:
             async with self._session_lock:
-                # A new session's stream: its continuity counters and audio.
-                self._mux, self._audio, self.audio_started_after = TsMuxer(), LiveAudio(), None
+                # A new session's stream: its continuity counters and audio, the audio
+                # going on from where the last session's ended.
+                self._mux, self.audio_started_after = TsMuxer(), None
+                self._audio = LiveAudio(self._audio.end)
                 self._video_came.clear()
                 self._asked, self.start_seconds, self.first_video_after = asked, None, None
                 self._video_pts, self._picture_sliced = None, False

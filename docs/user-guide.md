@@ -526,6 +526,13 @@ Frigate's talk button is turned off, when no audio has arrived for 5 seconds
 another talk takes the Speaker. While it lasts, the Speaker
 plays nothing else.
 
+go2rtc's `exec` source carries one talk connection at a time, and it lets go of
+one only once it notices the connection has closed, which can take a few
+seconds. A talk started before then, or while another browser or device is
+talking through the same stream, fails: Frigate shows an error and turns talk
+off, and the browser's console shows `exec: Stdin already set`. Wait a few
+seconds and turn talk on again.
+
 ### Speaker
 
 A TC camera that advertises talkback gets a **Speaker** media player. Anything

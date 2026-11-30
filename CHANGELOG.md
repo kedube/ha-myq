@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A TC camera's diagnostics show `audio_skipped`, the audio packets left out
+  because they arrived together after a pause.
+- The user guide says that go2rtc's `exec` source carries one talk at a time,
+  and what Frigate shows when a talk starts before the last one has been let go.
+
+### Fixed
+
+- A TC camera's audio times no longer go back after a pause, when the sound the
+  camera held back arrives all at once. Frigate's FFmpeg logged runs of
+  "Non-monotonic DTS" and "Queue input is backward in time" for it.
+
 ## [0.43] - 2026-11-30
 
 ## [0.42] - 2026-11-30

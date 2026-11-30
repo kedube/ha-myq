@@ -4,7 +4,9 @@ The camera sends Opus or G.711 µ-law (Tend's codec numbers 4 and 2). Opus is pa
 as the camera encoded it. µ-law is re-encoded as Opus, because the transport stream's
 players read no G.711 from it, and FFmpeg fails on the stream type go2rtc reads A-law
 under. Each packet's time follows from the one before it, so the audio plays without
-gaps, and is moved back to the arrival time when the two drift apart.
+gaps. The times never go back: when the timeline falls behind the arrival time it moves
+on to it, and a packet that would put it too far ahead, as the audio held back during a
+pause does when it arrives all at once, is left out.
 
 Until the camera's sound begins, the timeline carries silence, so a reader that is
 told of the audio track at its start finds packets on it.
@@ -45,17 +47,24 @@ def ulaw_to_pcm(data: bytes) -> bytes:
 class LiveAudio:
     """One camera session's audio: the first codec heard is the one carried."""
 
-    def __init__(self) -> None:
+    def __init__(self, after: int | None = None) -> None:
+        """``after`` is where the previous session's audio ended; this one begins no earlier."""
         self.codec: int | None = None
         self.channels = 1
         self.frames = 0  # Camera frames carried.
         self.dropped = 0  # Frames in another codec, unreadable, duplicated or late.
+        self.skipped = 0  # Packets left out: the timeline was too far ahead of their arrival.
         self._encoder: av.AudioCodecContext | None = None
         self._encoder_failed = False
         self._pcm = bytearray()
         self._samples = 0
-        self._next: int | None = None
+        self._next: int | None = after
         self._sequence: int | None = None
+
+    @property
+    def end(self) -> int | None:
+        """Where the next packet would go on the timeline: the end of the last one placed."""
+        return self._next
 
     def _encode(self, ulaw: bytes) -> list[bytes] | None:
         """µ-law as 20 ms Opus packets at 8 kHz; None when Opus cannot be encoded here."""
@@ -135,8 +144,11 @@ class LiveAudio:
             self._next += missing * duration  # Lost frames keep their place.
         placed = []
         for packet, length in out:
-            if self._next is None or abs(now - self._next) > MAX_DRIFT:
-                self._next = now
+            if self._next is None or now - self._next > MAX_DRIFT:
+                self._next = now  # Behind the arrival time: on to it.
+            elif self._next - now > MAX_DRIFT:
+                self.skipped += 1  # Ahead of it: moving back would play time backwards.
+                continue
             placed.append((self._next, packet))
             self._next += length
         return placed
