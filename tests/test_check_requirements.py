@@ -6,6 +6,7 @@ script for real.
 
 from __future__ import annotations
 
+import email.message
 import importlib.util
 import json
 import subprocess
@@ -298,3 +299,72 @@ def test_image_lookup_errors_other_than_missing_are_raised(monkeypatch):
     monkeypatch.setattr(check_requirements, "fetch", fetch)
     with pytest.raises(urllib.error.HTTPError):
         check_requirements.image_published("2026.11.3", "anonymous")
+
+
+def _http_error(status: int, retry_after: str | None = None) -> urllib.error.HTTPError:
+    headers = email.message.Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError("https://example.invalid/x", status, "No", headers, None)
+
+
+@pytest.mark.parametrize(
+    ("error", "wait"),
+    [
+        (_http_error(429), 5),
+        (_http_error(429, "12"), 12),
+        (_http_error(429, "3600"), 60),
+        (_http_error(408), 5),
+        (_http_error(503), 5),
+        (urllib.error.URLError("timed out"), 5),
+    ],
+)
+def test_fetch_retries_rate_limits_and_server_errors(monkeypatch, error, wait):
+    answers: list[bytes | Exception] = [error, b"constraints"]
+    waits: list[float] = []
+
+    def read(request):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(check_requirements, "_read", read)
+    monkeypatch.setattr(check_requirements.time, "sleep", waits.append)
+    assert check_requirements.fetch("https://example.invalid/x") == b"constraints"
+    assert waits == [wait]
+
+
+def test_fetch_gives_up_after_its_retries(monkeypatch):
+    calls: list[object] = []
+    waits: list[float] = []
+
+    def read(request):
+        calls.append(request)
+        raise _http_error(429)
+
+    monkeypatch.setattr(check_requirements, "_read", read)
+    monkeypatch.setattr(check_requirements.time, "sleep", waits.append)
+    with pytest.raises(urllib.error.HTTPError):
+        check_requirements.fetch("https://example.invalid/x")
+    assert len(calls) == len(check_requirements.RETRY_DELAYS) + 1
+    assert waits == list(check_requirements.RETRY_DELAYS)
+
+
+def test_fetch_does_not_retry_a_missing_page(monkeypatch):
+    waits: list[float] = []
+
+    def read(request):
+        raise _http_error(404)
+
+    monkeypatch.setattr(check_requirements, "_read", read)
+    monkeypatch.setattr(check_requirements.time, "sleep", waits.append)
+    with pytest.raises(urllib.error.HTTPError):
+        check_requirements.fetch("https://example.invalid/x")
+    assert waits == []
+
+
+def test_a_version_that_could_not_be_read_names_the_address(capsys):
+    error = _http_error(429)
+    assert not check_requirements.report("2026.2.0", ["aiortc"], "p", error, annotate=False)
+    assert "metadata from https://example.invalid/x: HTTP Error 429" in capsys.readouterr().out

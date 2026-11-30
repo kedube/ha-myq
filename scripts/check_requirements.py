@@ -55,6 +55,11 @@ IMAGE_MANIFESTS = ", ".join(
     )
 )
 RECENT_RELEASES = 5  # How far back to look for a release with fixtures and an image.
+# Seconds before each retry. GitHub's shared runners hit rate limits (429), which can
+# take a while to clear.
+RETRY_DELAYS = (5, 15, 30)
+RETRY_STATUSES = frozenset({408, 429})  # The client errors that a retry can clear.
+MAX_RETRY_AFTER = 60  # Seconds; a longer Retry-After is cut to this.
 
 
 def _read(request: urllib.request.Request) -> bytes:
@@ -62,21 +67,34 @@ def _read(request: urllib.request.Request) -> bytes:
         return response.read()
 
 
+def _wait(err: urllib.error.URLError, delay: int) -> float:
+    """Seconds to wait before a retry: the answer's Retry-After, if it gives seconds."""
+    if isinstance(err, urllib.error.HTTPError) and err.headers is not None:
+        value = str(err.headers.get("Retry-After", "")).strip()
+        if value.isdigit():
+            return min(int(value), MAX_RETRY_AFTER)
+    return delay
+
+
 def fetch(url: str, *, method: str = "GET", headers: dict[str, str] | None = None) -> bytes:
-    """Request `url`, retrying twice on network and server errors."""
+    """Request `url`, retrying on network errors, server errors and rate limits."""
     request = urllib.request.Request(
         url,
         method=method,
         headers={"User-Agent": "ha-myq-requirements-check", **(headers or {})},
     )
-    for delay in (2, 5):
+    for delay in RETRY_DELAYS:
         try:
             return _read(request)
         except urllib.error.URLError as err:
             # A missing page (a version that was never released) won't appear on a retry.
-            if isinstance(err, urllib.error.HTTPError) and err.code < 500:
+            if (
+                isinstance(err, urllib.error.HTTPError)
+                and err.code < 500
+                and err.code not in RETRY_STATUSES
+            ):
                 raise
-            time.sleep(delay)
+            time.sleep(_wait(err, delay))
     return _read(request)
 
 
@@ -270,7 +288,9 @@ def report(
     label = f"Home Assistant {version} ({platform})"
     packages = ", ".join(wanted)
     if isinstance(inputs, urllib.error.URLError):
-        ok, output = False, f"Could not read this version's metadata: {inputs}"
+        # An HTTP error keeps the address that gave it; a network error names none.
+        where = f" from {inputs.filename}" if isinstance(inputs, urllib.error.HTTPError) else ""
+        ok, output = False, f"Could not read this version's metadata{where}: {inputs}"
         verdict = "could not be checked"
         annotation = (
             "Could not read this release's metadata or package constraints, so its"
