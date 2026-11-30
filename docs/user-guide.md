@@ -511,7 +511,8 @@ needs:
 
 Add the `exec` line to the camera's stream in Frigate's configuration, with the
 token, the address Frigate reaches Home Assistant at, and the Speaker's entity
-ID:
+ID. The entity ID is in the Speaker's settings: on the camera's device page,
+select **Speaker**, then the settings (gear) button.
 
 ```yaml
 go2rtc:
@@ -543,6 +544,10 @@ talk does nothing, or Frigate shows an error and turns talk off with
 says why the command failed. The same error comes while another browser or
 device is talking through the same stream, or for a few seconds after a talk
 ends: go2rtc's `exec` source carries one talk at a time.
+
+If the entity ID in the command is not a MyQ Speaker's, talk does nothing:
+Home Assistant answers `404`, which FFmpeg does not show, and logs a warning
+naming the ID the first time.
 
 To check the way from Frigate to Home Assistant without the browser, send a
 10-second tone from Frigate's container, with the same token, address and

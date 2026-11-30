@@ -229,6 +229,21 @@ async def test_only_a_myq_speaker_takes_a_posted_talk(
     assert FakeTalk.instances == []
 
 
+async def test_a_talk_posted_for_another_entity_is_logged_once(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+    caplog,
+):
+    client = await hass_client()
+    for _ in range(2):
+        response = await client.post(talk_url("media_player.not_myq"), data=microphone(0.1))
+        assert response.status == 404
+    warnings = [r for r in caplog.records if "not a MyQ camera Speaker" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "media_player.not_myq" in warnings[0].getMessage()
+
+
 async def test_a_posted_talk_needs_control_of_the_speaker(
     hass,
     speaker,  # noqa: F811

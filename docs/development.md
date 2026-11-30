@@ -204,7 +204,9 @@ Live video takes one of two paths in `camera.py`:
   Frigate's talk button. It opens the talk only once the body brings sound, which
   it waits `FIRST_AUDIO_SECONDS` for (go2rtc runs the command as soon as talk is
   turned on), and ends it when the body ends or breaks, after `IDLE_SECONDS` with
-  no audio, or after `MAX_POSTED_TALK_SECONDS`. Each Speaker's `TalkStats`, kept
+  no audio, or after `MAX_POSTED_TALK_SECONDS`. A request for an entity that is not
+  a Speaker gets `404` and a warning, once for each of up to `MAX_UNKNOWN_IDS` IDs,
+  as FFmpeg never shows the response. Each Speaker's `TalkStats`, kept
   in `coordinator.talk_stats`, holds its recent talks for diagnostics: the
   callers record their own reasons for ending a talk, and `async_start_live_talk`'s
   `on_end` adds a failure or what stopped it. In the browser, `frontend/talk.js` holds the

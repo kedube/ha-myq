@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- The user guide says where to find the Speaker's entity ID for Frigate's talk
+  command.
+
+### Changed
+
+- A talk posted to `/api/myq/talk` for an entity ID that isn't a MyQ camera
+  Speaker logs a warning naming the ID, once for each ID. FFmpeg doesn't show
+  the `404` it gets, so talking from Frigate with a wrong ID did nothing, with
+  no message anywhere.
+
 ## [0.45] - 2026-11-30
 
 ### Added

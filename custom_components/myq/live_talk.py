@@ -61,6 +61,8 @@ IDLE_SECONDS: Final = 5.0
 FIRST_AUDIO_SECONDS: Final = 60.0
 READ_BYTES: Final = 3200  # A tenth of a second.
 RECENT_TALKS: Final = 8  # Talks kept for diagnostics, the latest first.
+# Entity IDs a talk was posted for that no Speaker has, each logged once.
+MAX_UNKNOWN_IDS: Final = 32
 
 
 @callback
@@ -210,16 +212,19 @@ class MyQTalkView(HomeAssistantView):
     name = "api:myq:talk"
     requires_auth = True
 
+    def __init__(self) -> None:
+        self._unknown: set[str] = set()
+
     async def post(self, request: web.Request, entity_id: str) -> web.Response:
         hass = request.app[KEY_HASS]
         user = request[KEY_HASS_USER]
         if not valid_entity_id(entity_id):
-            return self.json_message("No MyQ camera speaker has that ID", HTTPStatus.NOT_FOUND)
+            return self._not_a_speaker(entity_id)
         if not user.permissions.check_entity(entity_id, POLICY_CONTROL):
             raise Unauthorized(entity_id=entity_id, permission=POLICY_CONTROL)
         speaker = _speaker(hass, entity_id)
         if speaker is None:
-            return self.json_message("No MyQ camera speaker has that ID", HTTPStatus.NOT_FOUND)
+            return self._not_a_speaker(entity_id)
         stats = talk_stats(speaker)
         arrived = time.monotonic()
         body = _Body(request.content)
@@ -271,6 +276,17 @@ class MyQTalkView(HomeAssistantView):
         finally:
             record.close()
             _LOGGER.debug("A talk posted for %s ended: %s", entity_id, record.summary["ended"])
+
+    def _not_a_speaker(self, entity_id: str) -> web.Response:
+        """404, logged the first time: FFmpeg reads no response, so the talk is silent."""
+        if entity_id not in self._unknown and len(self._unknown) < MAX_UNKNOWN_IDS:
+            self._unknown.add(entity_id)
+            _LOGGER.warning(
+                "A talk was posted for %r, which is not a MyQ camera Speaker; "
+                "check the entity ID in the address the talk is posted to",
+                entity_id,
+            )
+        return self.json_message("No MyQ camera speaker has that ID", HTTPStatus.NOT_FOUND)
 
 
 @websocket_command(
