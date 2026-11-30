@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.44] - 2026-11-30
+
 ### Added
 
 - A TC camera's diagnostics show `audio_skipped`, the audio packets left out
