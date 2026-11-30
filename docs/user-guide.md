@@ -456,7 +456,9 @@ for users allowed to control the camera.
 - TC cameras talk through their **Speaker**, over the live view's audio
   connection. The first press asks for microphone permission; the microphone
   then stays open, muted, until the live view stops. The button turns red once
-  the camera is listening.
+  the camera is listening. Home Assistant keeps about 0.1 s of sound in hand,
+  and never more than 0.2 s: after a network hiccup, a moment of speech is
+  skipped rather than delaying the rest of the talk.
 - Cameras on the WebRTC route play in a live view of the panel's own, which
   sends the microphone on the same connection and unmutes it with the camera's
   microphone buttons. With several viewers, only the first viewer can talk.
@@ -714,8 +716,9 @@ creating or deleting notification rules are done in the MyQ app.
   arrived damaged, how its sessions ended, the codec of its sound, how much of it was served and how long it took
   to begin, how many players were told of the sound when they started, the
   last live-video error, a Speaker's recent talks from a microphone (when each
-  began, how long the camera took to listen, how much sound came and why it
-  ended) and talk requests that brought no sound, and the camera status
+  began, how long the camera took to listen, how much sound came, how long it
+  waited in Home Assistant before being sent, what was dropped to keep it close
+  to what was said, and why it ended) and talk requests that brought no sound, and the camera status
   connection's recent sign-in attempts. They leave out tokens, names, serial numbers, account IDs,
   addresses and camera payloads.
 - **Tokens** are stored in Home Assistant's configuration entry storage and are

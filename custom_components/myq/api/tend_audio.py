@@ -36,7 +36,12 @@ MAX_SECONDS = 120  # The longest clip sent in one talk.
 # A live talk's microphone audio arrives as 16-bit mono PCM at this rate.
 MICROPHONE_RATE = 16000
 LIVE_HOLD_FRAMES = 6  # 120 ms, as the app's AUDIO_CAPTURE_PRE_BUFFERING_TIME_IN_MS.
-LIVE_MAX_FRAMES = 25  # Half a second.
+# A live talk's queue longer than this (200 ms) is cut back to LIVE_HOLD_FRAMES: sound
+# that arrives in a burst would otherwise keep the rest of the talk that much later.
+LIVE_MAX_FRAMES = 10
+# Sending this far behind its schedule goes on from now, without the backlog, rather
+# than sending it all at once and leaving the camera that much behind.
+LIVE_MAX_BEHIND_FRAMES = 2
 # How long a talk waits for the camera's own sound to learn its codec, when the camera
 # lists none.
 HEAR_SECONDS = 3.0
@@ -359,29 +364,47 @@ class LiveTalk:
     """A talk fed by a microphone while the person speaks, as the app's push-to-talk.
 
     Frames wait until LIVE_HOLD_FRAMES are queued, as the app holds 120 ms of sound
-    before it sends, then go out one every 20 ms. After a gap in the sound the hold
-    begins again. A talk that falls more than LIVE_MAX_FRAMES behind drops its oldest
-    frames, so what the camera plays stays close to what is being said.
+    before it sends, then go out one every 20 ms. After a gap in the sound (an
+    underrun) the hold begins again. The queue is kept short, so what the camera plays
+    stays close to what is being said: beyond LIVE_MAX_FRAMES it is cut back to the
+    hold, and sending that falls LIVE_MAX_BEHIND_FRAMES behind (a stall) goes on from
+    now with the queue cut back the same way. Either way the oldest frames are dropped:
+    a skip, rather than a delay for the rest of the talk.
     """
 
-    def __init__(self, talk: Talkback, codec: str) -> None:
+    def __init__(
+        self, talk: Talkback, codec: str, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self._talk, self._codec = talk, codec
+        self._clock = clock
         self._encoder = FrameEncoder(codec)
-        self._frames: deque[bytes] = deque()
+        # Each frame with when it was queued.
+        self._frames: deque[tuple[bytes, float]] = deque()
         self._wake = asyncio.Event()
         self._finishing = False
         self.dropped = 0
+        self.underruns = 0
+        self.stalls = 0
+        self.frames_sent = 0
+        self.waited = 0.0  # Seconds the frames sent spent queued, in all.
+        self.longest_wait = 0.0
 
     def feed(self, pcm: bytes) -> None:
         """Microphone audio: 16-bit mono PCM at 16 kHz."""
         if self._finishing:
             return
-        self._frames.extend(self._encoder.encode(pcm))
-        while len(self._frames) > LIVE_MAX_FRAMES:
-            self._frames.popleft()
-            self.dropped += 1
+        queued = self._clock()
+        self._frames.extend((frame, queued) for frame in self._encoder.encode(pcm))
+        if len(self._frames) > LIVE_MAX_FRAMES:
+            self._cut()
         if len(self._frames) >= LIVE_HOLD_FRAMES:
             self._wake.set()
+
+    def _cut(self) -> None:
+        """Drop the oldest frames down to LIVE_HOLD_FRAMES."""
+        while len(self._frames) > LIVE_HOLD_FRAMES:
+            self._frames.popleft()
+            self.dropped += 1
 
     def finish(self) -> None:
         """Send what is queued, then STOP."""
@@ -390,19 +413,29 @@ class LiveTalk:
 
     async def run(self, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
         """START, the frames as they come, then STOP once finished (even if cancelled)."""
-        loop = asyncio.get_running_loop()
-        sequence = 0
+        frame_seconds = FRAME_MS / 1000
         try:
             await self._talk.begin(self._codec)
-            await sleep(FRAME_MS / 1000)
+            await sleep(frame_seconds)
             while True:
                 await self._wake.wait()
                 self._wake.clear()
-                began, sent = loop.time(), 0
+                if self.frames_sent and self._frames:
+                    self.underruns += 1  # The queue ran dry, and filled up again.
+                began, sent = self._clock(), 0
                 while self._frames:
-                    await self._talk.send_frame(sequence, self._frames.popleft())
-                    sequence, sent = sequence + 1, sent + 1
-                    await sleep(max(0.0, began + sent * FRAME_MS / 1000 - loop.time()))
+                    frame, queued = self._frames.popleft()
+                    wait = self._clock() - queued
+                    self.waited += wait
+                    self.longest_wait = max(self.longest_wait, wait)
+                    await self._talk.send_frame(self.frames_sent, frame)
+                    self.frames_sent, sent = self.frames_sent + 1, sent + 1
+                    behind = self._clock() - (began + sent * frame_seconds)
+                    if behind > LIVE_MAX_BEHIND_FRAMES * frame_seconds:
+                        self.stalls += 1
+                        self._cut()
+                        began, sent, behind = self._clock(), 0, 0.0
+                    await sleep(max(0.0, -behind))
                 if self._finishing:
                     return
         finally:

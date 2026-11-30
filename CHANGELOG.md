@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A talk's diagnostics show how long its sound waited in Home Assistant before
+  being sent (average and longest), how often its queue ran dry, and how often
+  sending to the camera stalled.
+
+### Changed
+
+- Talking to a TC camera no longer falls behind after a network hiccup. Sound
+  that arrives in a burst, or piles up while sending to the camera stalls, is
+  cut back to 120 ms and the rest skipped. Before, up to half a second was
+  kept, and the rest of the talk played that much later, or the backlog went to
+  the camera all at once.
+- The browser sends the microphone in 20 ms pieces instead of 40 ms, so sound
+  reaches the camera up to 20 ms sooner.
+
 ## [0.46] - 2026-11-30
 
 ### Added

@@ -101,8 +101,14 @@ class TalkRecord:
             "listening_after": None,  # Seconds until the camera listened.
             "seconds": None,
             "audio_seconds": None,
-            # Frames left out because the talk fell behind (LiveTalk).
+            # Frames left out to keep the talk close to what is being said (LiveTalk).
             "frames_dropped": None,
+            # Milliseconds the frames sent waited in Home Assistant: average and longest.
+            "frame_wait_ms": None,
+            # Times the queue ran dry mid-talk, and the camera got nothing until it refilled.
+            "underruns": None,
+            # Times sending to the camera stalled, and went on without its backlog.
+            "send_stalls": None,
             "ended": None,
         }
 
@@ -119,8 +125,15 @@ class TalkRecord:
         self.end("ended" if self._talk is not None else "stopped before the camera listened")
         self.summary["seconds"] = round(time.monotonic() - self._began, 1)
         self.summary["audio_seconds"] = round(self.received / (MICROPHONE_RATE * 2), 1)
-        if self._talk is not None:
-            self.summary["frames_dropped"] = self._talk.dropped
+        if (talk := self._talk) is not None:
+            self.summary["frames_dropped"] = talk.dropped
+            if talk.frames_sent:
+                self.summary["frame_wait_ms"] = {
+                    "average": round(talk.waited / talk.frames_sent * 1000),
+                    "longest": round(talk.longest_wait * 1000),
+                }
+            self.summary["underruns"] = talk.underruns
+            self.summary["send_stalls"] = talk.stalls
 
 
 class TalkStats:

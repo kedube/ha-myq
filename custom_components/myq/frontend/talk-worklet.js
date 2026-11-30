@@ -1,8 +1,11 @@
 // @ts-nocheck -- Runs in the audio worklet scope, whose globals the DOM types lack.
-/** Turns microphone audio into 16 kHz 16-bit mono PCM for a TC camera, posted in 40 ms pieces. */
+/**
+ * Turns microphone audio into 16 kHz 16-bit mono PCM for a TC camera, posted in 20 ms pieces (the
+ * camera's frame length), so no sound waits in the browser for a longer piece to fill.
+ */
 
 const RATE = 16000;
-const PIECE = 640;
+const PIECE = 320;
 
 class MyQTalkProcessor extends AudioWorkletProcessor {
   constructor() {

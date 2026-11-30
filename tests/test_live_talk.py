@@ -54,6 +54,9 @@ async def test_the_browser_talks_until_it_lets_go(hass, speaker, hass_ws_client)
     assert record["audio_seconds"] == 0.2 and record["frames_dropped"] == 0
     assert record["listening_after"] is not None and record["seconds"] is not None
     assert record["waited_for_audio"] is None
+    assert record["underruns"] == 0 and record["send_stalls"] == 0
+    wait = record["frame_wait_ms"]
+    assert set(wait) == {"average", "longest"} and 0 <= wait["average"] <= wait["longest"]
 
 
 async def test_a_talk_ends_by_itself_after_its_limit(

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import itertools
 import math
 import struct
 import wave
@@ -433,12 +434,83 @@ async def test_live_talk_holds_120_ms_then_sends_every_frame_and_stops():
 async def test_live_talk_that_falls_behind_drops_its_oldest_audio():
     talk = RecordingTalk()
     live = LiveTalk(talk, "opus")
-    live.feed(pcm(2.0))  # Nothing sends yet: the task has not started.
-    assert len(live._frames) == tend_audio.LIVE_MAX_FRAMES
-    assert live.dropped == 100 - tend_audio.LIVE_MAX_FRAMES
+    live.feed(pcm(0.2))  # Nothing sends yet: the task has not started.
+    assert len(live._frames) == tend_audio.LIVE_MAX_FRAMES and live.dropped == 0
+    # More than LIVE_MAX_FRAMES is cut back to the hold, not to the limit.
+    live.feed(pcm(2.0))
+    assert len(live._frames) == tend_audio.LIVE_HOLD_FRAMES
+    assert live.dropped == 110 - tend_audio.LIVE_HOLD_FRAMES
     live.finish()
     await asyncio.wait_for(live.run(no_wait), 1)
-    assert sum(step[0] == "data" for step in talk.sent) == tend_audio.LIVE_MAX_FRAMES
+    assert sum(step[0] == "data" for step in talk.sent) == tend_audio.LIVE_HOLD_FRAMES
+    assert live.frames_sent == tend_audio.LIVE_HOLD_FRAMES
+
+
+class FakeClock:
+    """Time that moves only when the talk sleeps, or a step says so."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.now += seconds
+        await asyncio.sleep(0)
+
+
+class TimedTalk(RecordingTalk):
+    """Records when each frame was sent; sending frame ``stall_at`` takes ``stall`` seconds."""
+
+    def __init__(self, clock, stall_at=None, stall=0.0):
+        super().__init__()
+        self.clock, self.stall_at, self.stall = clock, stall_at, stall
+        self.times = []
+
+    async def send_frame(self, sequence, frame):
+        self.times.append(self.clock.now)
+        await super().send_frame(sequence, frame)
+        if sequence == self.stall_at:
+            self.clock.now += self.stall
+
+
+async def test_live_talk_that_stalls_goes_on_from_now_without_its_backlog():
+    clock = FakeClock()
+    talk = TimedTalk(clock, stall_at=2, stall=0.3)
+    live = LiveTalk(talk, "opus", clock=clock)
+    live.feed(pcm(0.2))  # Ten frames.
+    live.finish()
+    await asyncio.wait_for(live.run(clock.sleep), 1)
+    # Frames 0-2, then the stall: the queue (seven frames) is cut back to the hold.
+    assert live.stalls == 1 and live.dropped == 7 - tend_audio.LIVE_HOLD_FRAMES
+    assert live.frames_sent == 3 + tend_audio.LIVE_HOLD_FRAMES
+    after = talk.times[3:]
+    # The first frame after the stall goes at once; the rest every 20 ms, not in a burst.
+    assert after[0] == pytest.approx(talk.times[2] + 0.3)
+    assert [round(b - a, 3) for a, b in itertools.pairwise(after)] == [0.02] * (len(after) - 1)
+    # Each frame waited from when it was queued, all at once here: the last the longest.
+    assert live.longest_wait == pytest.approx(talk.times[-1] - 1000.0)
+    waits = [sent - 1000.0 for sent in talk.times]
+    assert live.waited == pytest.approx(sum(waits))
+
+
+async def test_live_talk_counts_the_times_its_queue_ran_dry():
+    clock = FakeClock()
+    talk = TimedTalk(clock)
+    live = LiveTalk(talk, "opus", clock=clock)
+    task = asyncio.create_task(live.run(clock.sleep))
+    live.feed(pcm(0.12))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert live.frames_sent == tend_audio.LIVE_HOLD_FRAMES and live.underruns == 0
+    live.feed(pcm(0.12))  # The queue had run dry: the hold begins again.
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert live.underruns == 1
+    live.finish()  # An empty queue at the end is no underrun.
+    await asyncio.wait_for(task, 1)
+    assert live.underruns == 1 and live.stalls == 0 and live.dropped == 0
 
 
 async def test_cancelled_live_talk_still_sends_stop():
