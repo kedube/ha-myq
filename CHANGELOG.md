@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.45] - 2026-11-30
+
 ### Added
 
 - A camera's diagnostics show its Speaker's recent talks from a microphone:
