@@ -44,6 +44,9 @@ All notable changes to this project are documented here. The format follows
   lock** button (disabled by default), for owners and co-owners.
 - `get_keypad_doors` and `rename_keypad_door`, for a video keypad's doors that
   aren't paired with an opener.
+- Talking through a TC camera from Frigate's talk button, through go2rtc's
+  `exec` backchannel and a new `/api/myq/talk/<speaker>` endpoint. The user guide
+  shows the Frigate configuration.
 - A camera's firmware update shows MyQ's release notes.
 - Diagnostics show the device list's version and any failed read of these new
   settings, and for a TC camera when Home Assistant first asked for its stream

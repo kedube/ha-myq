@@ -195,7 +195,11 @@ Live video takes one of two paths in `camera.py`:
   drops its oldest frames once `LIVE_MAX_FRAMES` behind. Ending the subscription
   finishes the talk; `MAX_TALK_SECONDS` ends it by itself with an `ended` event.
   The handler stays registered until the browser unsubscribes, so audio already on
-  its way is not logged as an error. In the browser, `frontend/talk.js` holds the
+  its way is not logged as an error. `MyQTalkView` (`POST /api/myq/talk/<speaker>`)
+  takes the same audio as a request body, for go2rtc's `exec` backchannel behind
+  Frigate's talk button. It opens the talk only once the body brings sound, and
+  ends it when the body ends or breaks, after `IDLE_SECONDS` with no audio, or
+  after `MAX_POSTED_TALK_SECONDS`. In the browser, `frontend/talk.js` holds the
   microphone code (`TendTalk`, with `talk-worklet.js` downsampling to 16 kHz) and
   the WebRTC route's own view (`WebRtcView`). The live view card loads the same
   module from `/myq/talk.js`. The panel payload's `talk` (cameras) and

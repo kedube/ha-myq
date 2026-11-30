@@ -489,6 +489,43 @@ talk** (or Space or Enter) to speak. Releasing it, leaving the tab, the
 30-second limit or closing the view mutes the microphone. A TC camera's talk
 that fails leaves the video playing.
 
+#### Talking from Frigate
+
+Frigate's talk button can talk through a TC camera's **Speaker** too. Frigate's
+go2rtc hands the microphone to a command (its `exec` backchannel), and Frigate's
+FFmpeg posts it to Home Assistant at `/api/myq/talk/<speaker entity ID>`. This
+needs:
+
+- The camera's stream in Frigate, set up as in [Frigate](#frigate).
+- A Home Assistant [long-lived access token](https://www.home-assistant.io/docs/authentication/#your-account-profile)
+  from a user allowed to control the Speaker.
+- `GO2RTC_ALLOW_ARBITRARY_EXEC=true` in the Frigate container's environment:
+  Frigate turns `exec` sources off unless it is set. It lets go2rtc's
+  configuration run any command, so keep that configuration private.
+- Frigate's [two-way talk](https://docs.frigate.video/configuration/live/#two-way-talk)
+  requirements: WebRTC set up in Frigate, and Frigate opened over HTTPS.
+
+Add the `exec` line to the camera's stream in Frigate's configuration, with the
+token, the address Frigate reaches Home Assistant at, and the Speaker's entity
+ID:
+
+```yaml
+go2rtc:
+  streams:
+    garage:
+      - rtsp://172.17.0.1:18554/myq_<serial>_camera
+      - "ffmpeg:garage#audio=aac"
+      - 'exec:ffmpeg -hide_banner -loglevel error -fflags nobuffer -f alaw -ar 8000 -ac 1 -i - -f s16le -ar 16000 -ac 1 -flush_packets 1 -method POST -headers "Authorization: Bearer <token>" http://172.17.0.1:8123/api/myq/talk/media_player.garage_camera_speaker#backchannel=1#audio=alaw/8000'
+```
+
+The browser sends G.711 (`alaw/8000`); FFmpeg turns it into the 16 kHz 16-bit
+mono PCM the integration takes. The camera is asked to listen only once sound
+arrives, so Frigate checking the stream does not open it. A talk ends when
+Frigate's talk button is turned off, when no audio has arrived for 5 seconds
+(Frigate sends silence too while the button is on), after 5 minutes, or when
+another talk takes the Speaker. While it lasts, the Speaker
+plays nothing else.
+
 ### Speaker
 
 A TC camera that advertises talkback gets a **Speaker** media player. Anything

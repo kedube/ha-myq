@@ -1,8 +1,11 @@
 """Talking through a TC camera from a browser: the myq/camera/talk websocket subscription."""
 
 import asyncio
+from unittest.mock import MagicMock
 
+import aiohttp
 import pytest
+from aiohttp import StreamReader
 
 from custom_components.myq import live_talk
 from custom_components.myq.api.errors import CannotConnect
@@ -116,3 +119,118 @@ async def test_talking_needs_control_of_the_speaker(
     result = await subscribe(client, speaker.entity_id)
     assert result["error"]["code"] == "unauthorized"
     assert FakeTalk.instances == []
+
+
+# --- A talk posted by a player outside Home Assistant (go2rtc, for Frigate) -----------
+
+
+def talk_url(entity_id):
+    return f"/api/myq/talk/{entity_id}"
+
+
+async def test_a_posted_microphone_talks_until_its_body_ends(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+):
+    client = await hass_client()
+
+    async def body():
+        yield microphone(0.1)
+        yield microphone(0.1)[:-1]  # Samples split across pieces are joined.
+        yield microphone(0.1)[-1:]
+
+    response = await client.post(talk_url(speaker.entity_id), data=body())
+    assert response.status == 204
+    await hass.async_block_till_done()
+    talk = FakeTalk.instances[0]
+    assert talk.frames == list(range(10)) and talk.ended and talk.closed  # 0.2 s
+
+
+async def test_a_post_without_sound_opens_no_talk(hass, speaker, hass_client):  # noqa: F811
+    # go2rtc runs its backchannel command for Frigate's probe too; it sends nothing.
+    client = await hass_client()
+    response = await client.post(talk_url(speaker.entity_id), data=b"")
+    assert response.status == 204
+    assert FakeTalk.instances == []
+
+
+async def test_a_posted_talk_that_cannot_start_says_why(hass, speaker, hass_client):  # noqa: F811
+    FakeTalk.open_error = CannotConnect("The camera did not answer the talkback request")
+    client = await hass_client()
+    response = await client.post(talk_url(speaker.entity_id), data=microphone(0.1))
+    assert response.status == 503
+    assert (await response.json())["message"] == "The camera did not answer the talkback request"
+
+
+@pytest.mark.parametrize("entity_id", ["media_player.not_myq", "camera.anything", "bad id"])
+async def test_only_a_myq_speaker_takes_a_posted_talk(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+    entity_id,
+):
+    client = await hass_client()
+    response = await client.post(talk_url(entity_id), data=microphone(0.1))
+    assert response.status == 404
+    assert FakeTalk.instances == []
+
+
+async def test_a_posted_talk_needs_control_of_the_speaker(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+    hass_client_no_auth,
+    hass_read_only_access_token,
+):
+    client = await hass_client(hass_read_only_access_token)
+    response = await client.post(talk_url(speaker.entity_id), data=microphone(0.1))
+    assert response.status == 401
+    anonymous = await hass_client_no_auth()
+    response = await anonymous.post(talk_url(speaker.entity_id), data=microphone(0.1))
+    assert response.status == 401
+    assert FakeTalk.instances == []
+
+
+async def test_a_posted_body_is_read_in_whole_samples_until_it_stalls(monkeypatch):
+    monkeypatch.setattr(live_talk, "IDLE_SECONDS", 0.05)
+    content = StreamReader(MagicMock(), 2**16, loop=asyncio.get_running_loop())
+    body = live_talk._Body(content)
+    content.feed_data(b"\x01\x02\x03")
+    assert await body.read() == b"\x01\x02"
+    content.feed_data(b"\x04")
+    assert await body.read() == b"\x03\x04"
+    assert await body.read() == b""  # Nothing more within IDLE_SECONDS: the talk ends.
+    content.feed_eof()
+    assert await body.read() == b""
+    broken = StreamReader(MagicMock(), 2**16, loop=asyncio.get_running_loop())
+    broken.set_exception(ConnectionResetError("Connection lost"))
+    assert await live_talk._Body(broken).read() == b""
+
+
+async def test_a_posted_talk_ends_at_its_limit_while_the_sender_still_sends(
+    hass,
+    speaker,  # noqa: F811
+    hass_client,
+    monkeypatch,
+):
+    monkeypatch.setattr(live_talk, "MAX_POSTED_TALK_SECONDS", 0.05)
+    client = await hass_client()
+    sent = 0
+
+    async def body():
+        nonlocal sent
+        for _ in range(200):  # Two seconds, far past the limit.
+            sent += 1
+            yield microphone(0.01)
+            await asyncio.sleep(0.01)
+
+    try:
+        response = await client.post(talk_url(speaker.entity_id), data=body())
+        assert response.status == 204
+    except aiohttp.ClientError:
+        pass  # The answer may come while the body is still on its way.
+    await hass.async_block_till_done()
+    talk = FakeTalk.instances[0]
+    assert talk.ended and talk.closed
+    assert sent < 200
