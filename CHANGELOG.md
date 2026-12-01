@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.48] - 2026-12-01
+
 ### Fixed
 
 - Talking to a TC camera no longer skips sound after a short delay in Home
