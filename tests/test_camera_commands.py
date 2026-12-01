@@ -322,11 +322,10 @@ async def test_door_clip_links_are_not_read_again_for_the_same_history(hass, loa
             page = snapshot(linked, unlinked)
             assert await coordinator._link_door_clips(page, [loaded.door])
             assert list(page.history_clips) == ["h1"]
-        # Both events are old; the one without a clip will not get one now.
         assert clips.await_count == 1
-        # A new door event is a reason to look again.
+        # A new door event is a reason to look again, once: its event fires as it is
+        # first seen, so a clip uploaded later could not be attached to it anyway.
         recent = HistoryEvent("h3", dt_util.utcnow(), "device_action", "open")
-        for _ in range(2):
+        for _ in range(3):
             await coordinator._link_door_clips(snapshot(linked, unlinked, recent), [loaded.door])
-        # ...and again on the next poll, while its clip may still be uploading.
-        assert clips.await_count == 3
+        assert clips.await_count == 2

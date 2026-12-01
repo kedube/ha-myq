@@ -3,7 +3,6 @@
 import { CameraView } from "./camera-view.js";
 import { DoorScene } from "./door-scene.js";
 import {
-  activationSource,
   entityLabel,
   formatDuration,
   formatEventTime,
@@ -44,19 +43,26 @@ function stoppedPartway(cover) {
   return cover?.state === "open" && cover.attributes?.door_state === "stopped";
 }
 
-/** Entity roles listed under Details, in display order, with an icon for each state. */
-/** @type {Array<[string, (stateObj: any) => string]>} */
+/** @param {any} stateObj */
+const remotesIcon = (stateObj) => (stateObj?.state === "on" ? "mdi:remote-off" : "mdi:remote");
+
+/**
+ * Entity roles listed under Details, in display order, with an icon for each state. A role is
+ * the entity's unique ID suffix (panel.py): lock_mode is the switch that disables remotes and
+ * keypads, in_vacation_mode the sensor that shows it where the switch is not offered.
+ * @type {Array<[string, (stateObj: any) => string]>}
+ */
 const DETAILS = [
   ["cover", (s) => (OPEN_STATES.has(s?.state) ? "mdi:garage-open-variant" : "mdi:garage-variant")],
-  ["work_light", (s) => (s?.state === "on" ? "mdi:lightbulb-on" : "mdi:lightbulb-outline")],
-  ["vacation_mode", () => "mdi:beach"],
+  ["lock_mode", remotesIcon],
+  ["in_vacation_mode", remotesIcon],
   ["active_fault", (s) => (s?.state === "on" ? "mdi:alert-circle" : "mdi:check-circle-outline")],
   ["battery_backup_state", () => "mdi:car-battery"],
-  ["last_activation_source", () => "mdi:gesture-tap-button"],
   ["absolute_cycle_count", () => "mdi:counter"],
-  ["service_cycle_count", () => "mdi:wrench-clock"],
   ["camera", () => "mdi:cctv"],
 ];
+/** Backup battery states that need attention (BatteryBackupState: bad, disconnected). */
+const BATTERY_PROBLEMS = new Set(["bad", "disconnected"]);
 
 export function unavailableText(hass) {
   return hass?.localize?.("state.default.unavailable") || "Unavailable";
@@ -458,7 +464,6 @@ export class DoorCard {
     this.offline.hidden = available || this._cameraShown();
     this.offlineText.textContent = stateText;
     this.scene.setState(partway ? "stopped" : state);
-    this.scene.setLight(states.work_light?.state === "on");
     this.scene.el.setAttribute("role", "img");
     this.scene.el.setAttribute("aria-label", `${this.door.name}: ${stateText}`);
 
@@ -569,19 +574,18 @@ export class DoorCard {
         icon(iconName),
         h("span", { text }),
       );
-    if (states.work_light?.state === "on") {
-      chips.push(chip("mdi:lightbulb-on", t("door.light_on"), "light", "work_light"));
-    }
-    if (states.vacation_mode?.state === "on") {
-      chips.push(chip("mdi:beach", t("door.vacation"), "vacation", "vacation_mode"));
+    const remotes = this.door.entities.lock_mode ? "lock_mode" : "in_vacation_mode";
+    if (states[remotes]?.state === "on") {
+      chips.push(chip("mdi:remote-off", t("door.remotes_disabled"), "remotes", remotes));
     }
     if (states.active_fault?.state === "on") {
       const text = t("door.fault", { codes: faultCodes(states.active_fault) }).trim();
       chips.push(chip("mdi:alert-circle", text, "fault", "active_fault"));
     }
     const battery = states.battery_backup_state;
-    if (battery && !["unavailable", "unknown"].includes(battery.state)) {
-      const warning = /low|discharg|fault|fail|replace|error/i.test(battery.state);
+    // "none": the opener has no backup battery, so there is nothing to show.
+    if (battery && !["unavailable", "unknown", "none"].includes(battery.state)) {
+      const warning = BATTERY_PROBLEMS.has(battery.state);
       chips.push(
         chip(
           warning ? "mdi:battery-alert-variant-outline" : "mdi:car-battery",
@@ -611,7 +615,8 @@ export class DoorCard {
     const rows = [];
     for (const [role, iconFor] of DETAILS) {
       const entityId = this.door.entities[role];
-      if (!entityId) continue;
+      // The sensor repeats the switch's setting: it is listed only where there is no switch.
+      if (!entityId || (role === "in_vacation_mode" && this.door.entities.lock_mode)) continue;
       const stateObj = this._states[role];
       let value = stateObj ? formatState(hass, stateObj) : unavailableText(hass);
       if (role === "active_fault" && stateObj?.state === "on" && faultCodes(stateObj)) {
@@ -669,11 +674,9 @@ export class DoorCard {
     const cover = this._states.cover;
     const locale = currentLocale();
     const timeFormat = hass.locale?.time_format;
-    // MyQ only reports what triggered its latest activation, so it can explain the newest change.
-    const source = activationSource(this._states.last_activation_source?.state);
-    const rows = entries.map((entry, index) => {
+    const rows = entries.map((entry) => {
       const name = entry.cause ? causeName(hass, entry.cause) : "";
-      const by = name ? t("door.by", { name }) : index === 0 && source ? t("door.via", { source }) : "";
+      const by = name ? t("door.by", { name }) : "";
       return h(
         "li",
         { class: "activity-row" },

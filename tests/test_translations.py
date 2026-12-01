@@ -98,7 +98,7 @@ def test_entity_translation_keys_exist():
         used |= set(re.findall(r'_attr_translation_key = "([a-z0-9_]+)"$', path.read_text(), re.M))
     used |= set(sensor.FIELDS) | {"last_update"}
     used |= set(binary_sensor.FIELDS) | set(binary_sensor.DERIVED)
-    used |= {action for action, _, _ in camera_controls._BUTTONS}
+    used |= {action for action, _ in camera_controls._BUTTONS}
     used |= {f"video_{key}" for key in ("res", "fps", "quality")}
     used |= {f"camera_{key}" for key in ("battery", "power_source", "wifi_strength")}
     used |= {"microphone", "motion_detection", "status_led", "chime_enabled", "auto_tracking"}
@@ -117,7 +117,8 @@ def test_select_and_enum_options_are_translated():
 
 
 def test_exception_and_selector_keys_exist():
-    used = literal_calls("translated") | {key for _, key in exceptions.KINDS} | {"myq_error"}
+    used = literal_calls("translated") | literal_calls("invalid")
+    used |= {key for _, key in exceptions.KINDS} | {"myq_error"}
     used |= translated_errors()
     assert "legacy_entry" in used  # the scan finds direct raises
     assert used - set(STRINGS["exceptions"]) == set()
@@ -129,3 +130,16 @@ def test_exception_and_selector_keys_exist():
         if "translation_key" in (field.get("selector") or {}).get("select", {})
     }
     assert keys and keys - set(STRINGS["selector"]) == set()
+
+
+def test_icons_name_existing_entities_and_every_action():
+    icons = json.loads((COMPONENT / "icons.json").read_text())
+    for platform, keys in icons["entity"].items():
+        assert set(keys) - set(STRINGS["entity"][platform]) == set(), platform
+        for icon in keys.values():
+            assert all(value.startswith("mdi:") for _, value in flatten(icon))
+    services = yaml.safe_load((COMPONENT / "services.yaml").read_text())
+    assert set(icons["services"]) == set(services)
+    # Icons live in icons.json only, so they follow the entity's state and translation.
+    for path in COMPONENT.glob("*.py"):
+        assert "_attr_icon" not in path.read_text(), path.name

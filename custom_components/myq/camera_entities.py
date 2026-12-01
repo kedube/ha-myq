@@ -14,7 +14,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory
 from .api.camera_settings import choices, light_limits, lights, limits, supported, value
 from .api.models import nested
 from .entity import MyQEntity
-from .exceptions import translated
+from .exceptions import invalid
 
 
 def video_value(details: dict, key: str):
@@ -107,7 +107,8 @@ class CameraSetting(MyQEntity):
 
     async def _set(self, desired):
         await self.coordinator.execute(
-            self.coordinator.camera_settings.set(self.device, self.key, desired)
+            self.coordinator.camera_settings.set(self.device, self.key, desired),
+            camera=self.device_key,
         )
 
 
@@ -145,7 +146,7 @@ class CameraNumber(CameraSetting, NumberEntity):
 
     async def async_set_native_value(self, desired: float) -> None:
         if type(desired) not in (int, float) or not float(desired).is_integer():
-            raise translated("whole_number")
+            raise invalid("whole_number")
         await self._set(int(desired))
 
 
@@ -208,12 +209,14 @@ class CameraLight(MyQEntity, LightEntity):
             await self.async_turn_off()
             return
         await self.coordinator.execute(
-            self.coordinator.camera_settings.light(self.device, self.index, True, brightness)
+            self.coordinator.camera_settings.light(self.device, self.index, True, brightness),
+            camera=self.device_key,
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.execute(
-            self.coordinator.camera_settings.light(self.device, self.index, False)
+            self.coordinator.camera_settings.light(self.device, self.index, False),
+            camera=self.device_key,
         )
 
 

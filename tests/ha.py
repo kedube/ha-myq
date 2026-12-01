@@ -6,14 +6,19 @@ from importlib.util import find_spec
 from homeassistant.helpers import device_registry as dr
 
 if find_spec("pytest_homeassistant") is not None:
-    from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+    from pytest_homeassistant.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+        mock_restore_cache_with_extra_data,
+    )
 else:
     from pytest_homeassistant_custom_component.common import (
         MockConfigEntry,
         async_fire_time_changed,
+        mock_restore_cache_with_extra_data,
     )
 
-__all__ = ["MockConfigEntry", "async_fire_time_changed"]
+__all__ = ["MockConfigEntry", "async_fire_time_changed", "mock_restore_cache_with_extra_data"]
 
 
 def registry_device(registry, entry_id, identifier):

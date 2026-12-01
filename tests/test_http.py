@@ -13,6 +13,7 @@ from custom_components.myq.api.errors import (
     CannotConnect,
     ProtocolError,
     RateLimited,
+    ServiceTimeout,
 )
 from custom_components.myq.api.http import Http
 
@@ -38,6 +39,8 @@ async def test_connection_errors_do_not_leak_urls_or_secrets(failure, expected):
     with pytest.raises(CannotConnect) as caught:
         await Http(session).request("GET", "https://example.invalid/?token=private-secret")
     rendered = "".join(traceback.format_exception(caught.value))
+    # A timeout, and only a timeout, says the service did not answer in time.
+    assert isinstance(caught.value, ServiceTimeout) is (expected == "timeout")
     assert expected in str(caught.value)
     # Exclude source-code context from this test; exception chains must be hidden.
     assert caught.value.__suppress_context__

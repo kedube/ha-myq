@@ -184,7 +184,8 @@ async def test_device_settings_platform_hooks_and_services(
     with (
         patch.object(coordinator.garage, "set_light_timer", AsyncMock()) as set_timer,
         patch.object(coordinator.camera_settings, "set", AsyncMock()) as set_camera,
-        patch.object(coordinator, "async_request_refresh", AsyncMock()),
+        patch.object(coordinator, "async_request_refresh", AsyncMock()) as refresh,
+        patch.object(coordinator.video, "details", AsyncMock(return_value=camera_details)) as read,
     ):
         await hass.services.async_call(
             "select",
@@ -200,6 +201,9 @@ async def test_device_settings_platform_hooks_and_services(
             blocking=True,
         )
         set_camera.assert_awaited_once_with(camera_device, "night_vision", "off")
+        # The opener's setting polls the account; the camera's re-reads only that camera.
+        refresh.assert_awaited_once()
+        read.assert_awaited_once_with(camera_device)
     coordinator.async_set_updated_data(Snapshot({door.key: door, camera_device.key: camera_device}))
     await hass.async_block_till_done()
     assert hass.states.get(timer.entity_id).state == STATE_UNAVAILABLE

@@ -16,11 +16,18 @@
           "browser": "Entre na página do MyQ no seu navegador. O e-mail e a senha não são necessários nem enviados."
         }
       },
+      "mfa_method": {
+        "title": "Verificação do MyQ",
+        "description": "Escolha como o MyQ envia seu código de verificação.",
+        "data": {
+          "response": "Método de verificação"
+        }
+      },
       "mfa": {
         "title": "Verificação do MyQ",
-        "description": "{instruction}",
+        "description": "Informe o código de verificação que o MyQ enviou.",
         "data": {
-          "response": "Resposta de verificação"
+          "response": "Código de verificação"
         }
       },
       "browser": {

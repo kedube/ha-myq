@@ -16,11 +16,18 @@
           "browser": "Zamiast tego zaloguj się na stronie MyQ w przeglądarce. Adres e-mail i hasło nie są potrzebne ani wysyłane."
         }
       },
+      "mfa_method": {
+        "title": "Weryfikacja MyQ",
+        "description": "Wybierz, jak MyQ ma wysłać kod weryfikacyjny.",
+        "data": {
+          "response": "Metoda weryfikacji"
+        }
+      },
       "mfa": {
         "title": "Weryfikacja MyQ",
-        "description": "{instruction}",
+        "description": "Wpisz kod weryfikacyjny, który wysłał MyQ.",
         "data": {
-          "response": "Odpowiedź weryfikacyjna"
+          "response": "Kod weryfikacyjny"
         }
       },
       "browser": {

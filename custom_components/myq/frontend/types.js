@@ -39,7 +39,7 @@
  * @property {string} device_id
  * @property {string} name
  * @property {string | null} model
- * @property {Record<string, string>} entities Entity IDs by role, such as cover, camera, and work_light.
+ * @property {Record<string, string>} entities Entity IDs by role, such as cover, camera, and lock_mode.
  * @property {TalkPayload} [camera_talk] How the door's camera talks, for a user who may.
  */
 

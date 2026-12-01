@@ -7,7 +7,7 @@ from homeassistant.const import EntityCategory, UnitOfTime
 
 from .api.garage import LIGHT_TIMER_SECONDS, can_configure_garage
 from .entity import MyQEntity
-from .exceptions import translated
+from .exceptions import invalid
 
 
 def _settings(coordinator, device_key):
@@ -61,7 +61,6 @@ class _OpenerSetting(MyQEntity):
 
 class MyQOpenerMotionLight(_OpenerSetting, SwitchEntity):
     _attr_translation_key = "motion_light"
-    _attr_icon = "mdi:lightbulb-auto"
 
     @property
     def is_on(self) -> bool | None:
@@ -85,7 +84,6 @@ class MyQOpenerMotionLight(_OpenerSetting, SwitchEntity):
 
 class MyQOpenerLightTimer(_OpenerSetting, SelectEntity):
     _attr_translation_key = "light_timer"
-    _attr_icon = "mdi:lightbulb-on-10"
     _attr_options = [str(seconds) for seconds in LIGHT_TIMER_SECONDS]
 
     @property
@@ -99,7 +97,7 @@ class MyQOpenerLightTimer(_OpenerSetting, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         if option not in self.options:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         seconds = LIGHT_TIMER_SECONDS[self.options.index(option)]
         await self.coordinator.execute(
             self.coordinator.garage.set_light_timer(self.device, seconds)
@@ -108,7 +106,6 @@ class MyQOpenerLightTimer(_OpenerSetting, SelectEntity):
 
 class MyQOpenerTimeToClose(_OpenerSetting, NumberEntity):
     _attr_translation_key = "time_to_close"
-    _attr_icon = "mdi:garage-variant"
     _attr_native_min_value = 0
     _attr_native_max_value = 99
     _attr_native_step = 1
@@ -134,7 +131,7 @@ class MyQOpenerTimeToClose(_OpenerSetting, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         if type(value) not in {float, int} or not float(value).is_integer():
-            raise translated("whole_minutes")
+            raise invalid("whole_minutes")
         await self.coordinator.execute(
             self.coordinator.garage.set_time_to_close(self.device, int(value))
         )

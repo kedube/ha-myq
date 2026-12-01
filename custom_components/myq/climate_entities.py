@@ -12,7 +12,7 @@ from homeassistant.const import EntityCategory, UnitOfTemperature
 from .api import climate as api
 from .coordinator import SETTLE_SECONDS
 from .entity import MyQEntity
-from .exceptions import translated
+from .exceptions import invalid, translated
 
 
 def _configurable(coordinator, device) -> bool:
@@ -55,7 +55,6 @@ class _ThermostatSetting(MyQEntity):
 
 class MyQThermostatUnit(_ThermostatSetting, SelectEntity):
     _attr_translation_key = "temperature_unit"
-    _attr_icon = "mdi:thermometer"
     _attr_options = list(api.UNITS)
 
     @property
@@ -64,7 +63,7 @@ class MyQThermostatUnit(_ThermostatSetting, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         if option not in self.options:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         await self._run(self.coordinator.thermostats.set_unit(self.device, option))
 
 
@@ -72,7 +71,6 @@ class MyQTemperatureAlert(_ThermostatSetting, SwitchEntity):
     """Alerts when the temperature leaves the band set by the two limits."""
 
     _attr_translation_key = "temperature_alert"
-    _attr_icon = "mdi:thermometer-alert"
 
     @property
     def is_on(self):

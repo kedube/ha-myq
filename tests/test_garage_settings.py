@@ -11,12 +11,15 @@ from custom_components.myq.api.account_access import AccountAccess
 from custom_components.myq.api.client import Client
 from custom_components.myq.api.const import GDO, NATIVE_HEADERS
 from custom_components.myq.api.errors import (
+    ApplicationVerificationError,
     AuthenticationError,
     CannotConnect,
     CommandRejected,
     CommandUncertain,
     RateLimited,
     RequestUnauthorized,
+    ServiceRefused,
+    ServiceTimeout,
 )
 from custom_components.myq.api.garage import GarageSettings
 from custom_components.myq.api.http import Response
@@ -89,6 +92,53 @@ async def test_transient_endpoint_failure_does_not_hide_healthy_siblings(http, t
     assert await garage.read(door) == {"time_to_close_setting": 0}
     assert await garage.read(door) == {"light_timer_setting": 270, "time_to_close_setting": 0}
     assert http.request.await_count == 4
+
+
+async def test_a_setting_that_times_out_stops_the_rest_of_that_read(http, tokens, door):
+    """The service is not answering: the opener's other settings would wait as long."""
+    http.request.side_effect = ServiceTimeout("Synthetic timeout")
+    garage = garage_client(http, tokens)
+    with pytest.raises(ServiceTimeout):
+        await garage.read(door)
+    http.request.assert_awaited_once()
+    # What was read before the timeout is cached, and shown without another request.
+    http.request.reset_mock()
+    http.request.side_effect = [
+        json_response({"light_timer_setting": 270}),
+        ServiceTimeout("Synthetic timeout"),
+    ]
+    with pytest.raises(ServiceTimeout):
+        await garage.read(door)
+    assert http.request.await_count == 2
+    assert garage.cached(door) == {"light_timer_setting": 270}
+    assert http.request.await_count == 2
+
+
+async def test_an_app_verification_refusal_is_not_remembered(http, tokens, door):
+    """It is the session's renewal that was refused, not the setting: ask again."""
+    http.request.side_effect = [
+        ApplicationVerificationError(),
+        json_response({}),
+        json_response({}),
+        json_response({"light_timer_setting": 90}),
+    ]
+    garage = garage_client(http, tokens)
+    assert await garage.read(door) == {}
+    assert await garage.read(door) == {"light_timer_setting": 90}
+    assert http.request.await_count == 4
+
+
+async def test_a_refused_setting_is_not_asked_for_again_for_a_while(http, tokens, door):
+    refusal = ServiceRefused(400, description="Refused", code="400.1")
+    http.request.side_effect = [
+        refusal,
+        json_response({"time_to_close_setting": 0}),
+        json_response({}),
+    ]
+    garage = garage_client(http, tokens)
+    assert await garage.read(door) == {"time_to_close_setting": 0}
+    assert await garage.read(door) == {"time_to_close_setting": 0}
+    assert http.request.await_count == 3  # The refused one was not sent again.
 
 
 @pytest.mark.parametrize("error", [AuthenticationError("Synthetic failure"), RateLimited()])

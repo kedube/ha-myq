@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import string
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -21,8 +22,17 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.myq.api import tend_source
-from custom_components.myq.api.errors import AuthenticationError, CannotConnect
-from custom_components.myq.camera import MyQCamera, MyQTendCamera, _live_route
+from custom_components.myq.api.errors import (
+    AuthenticationError,
+    CannotConnect,
+    SessionRenewalFailed,
+)
+from custom_components.myq.camera import (
+    MODE_MEMORY_SECONDS,
+    MyQCamera,
+    MyQTendCamera,
+    _live_route,
+)
 from custom_components.myq.const import CONF_LIVE_PICTURE, CONF_LIVE_SOUND, DOMAIN
 from custom_components.myq.coordinator import Snapshot
 from custom_components.myq.device_registry import find_device
@@ -40,6 +50,8 @@ class FakeTendSession:
 
     instances: list["FakeTendSession"] = []
     start_error: Exception | None = None
+    video_mode: int | None = None  # The mode its start reports bringing video.
+    modes_tried: list[int] = []  # The modes its start reports trying.
 
     def __init__(self, openers=(), connection=None):
         self.openers = set(openers)
@@ -54,8 +66,10 @@ class FakeTendSession:
         type(self).instances.append(self)
 
     async def _start(self, alias, token):
+        self.transport["modes_tried"] = list(type(self).modes_tried)
         if type(self).start_error is not None:
             raise type(self).start_error
+        self.transport["video_mode"] = type(self).video_mode
 
     async def wait_closed(self):
         await asyncio.shield(self.ended)
@@ -75,6 +89,7 @@ async def tend_camera(hass, enable_custom_integrations, tokens, camera_device, c
     )
     camera_details["alias"] = "owner:camera"
     FakeTendSession.instances, FakeTendSession.start_error = [], None
+    FakeTendSession.video_mode, FakeTendSession.modes_tried = None, []
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="test-tend-camera-user",
@@ -581,7 +596,7 @@ async def test_turning_the_camera_off_ends_video_first(hass, tend_camera, socket
             AsyncMock(return_value=tend_camera.details),
         ),
         patch.object(camera.coordinator.video, "setting", setting),
-        patch.object(camera.coordinator, "execute", lambda operation: operation),
+        patch.object(camera.coordinator, "execute", lambda operation, **_: operation),
     ):
         url = await camera.stream_source()
         async with aiohttp.ClientSession() as http:
@@ -668,7 +683,7 @@ async def test_failed_camera_details_read_keeps_the_stream_and_the_video(
                 "custom_components.myq.api.video.Video.details",
                 AsyncMock(side_effect=CannotConnect("camera details timeout")),
             ):
-                coordinator._camera_read_at.clear()  # As after any command.
+                coordinator._camera_read_at.clear()  # As after a change to the camera.
                 coordinator._last_full = float("-inf")
                 await coordinator.async_refresh()
                 await hass.async_block_till_done()
@@ -744,6 +759,39 @@ async def test_diagnostics_show_how_far_a_start_under_way_has_got(
     after = await source()
     assert not after["starting"] and after["starting_for"] is None
     assert after["transport"]["modes_tried"] == [9, 9] and camera._source.opening is None
+
+
+async def test_the_mode_that_last_brought_video_is_tried_first_for_a_while(hass, tend_camera):
+    camera = tend_camera.camera
+
+    async def open_video():
+        with patch.object(
+            camera.coordinator.video,
+            "wake_best_effort",
+            AsyncMock(return_value=tend_camera.details),
+        ):
+            session = await camera._open_video(lambda record: None, lambda *frame: None)
+        await camera._abandon(session)
+        return session
+
+    FakeTendSession.video_mode = 0  # Reached over the TLS video channel.
+    assert getattr(await open_video(), "preferred_mode", None) is None
+    assert (await open_video()).preferred_mode == 0
+    # Remembered for a while only: then the usual order is tried again.
+    camera._working_mode = (0, time.monotonic() - MODE_MEMORY_SECONDS)
+    assert getattr(await open_video(), "preferred_mode", None) is None
+    assert (await open_video()).preferred_mode == 0
+    # A failure before any mode was tried (here the access token) says nothing of them.
+    FakeTendSession.start_error = SessionRenewalFailed()
+    with pytest.raises(SessionRenewalFailed):
+        await open_video()
+    assert camera._working_mode is not None
+    # A start whose modes failed forgets it, the remembered mode having been tried.
+    FakeTendSession.start_error = CannotConnect("No video came within 30 seconds")
+    FakeTendSession.modes_tried = [0, 9, 10]
+    with pytest.raises(CannotConnect):
+        await open_video()
+    assert camera._working_mode is None
 
 
 async def test_account_flags_hand_waking_and_failing_modes_to_tend(hass, tend_camera):

@@ -50,8 +50,7 @@
     "door_view": "Tor anzeigen",
     "customize": "Anpassen",
     "details": "Details",
-    "light_on": "Licht an",
-    "vacation": "Urlaubsmodus",
+    "remotes_disabled": "Fernbedienungen deaktiviert",
     "fault": "Fehler {codes}",
     "battery": "Notstrombatterie",
     "command_failed": "{name} hat den Befehl nicht angenommen.",
@@ -60,8 +59,7 @@
     "check_failed": "{name} konnte nicht geprüft werden: {error}",
     "activity": "Letzte Aktivität",
     "no_activity": "Keine Änderungen in den letzten 7 Tagen",
-    "by": "von {name}",
-    "via": "über {source}"
+    "by": "von {name}"
   },
   "camera": {
     "live": "Livebild",

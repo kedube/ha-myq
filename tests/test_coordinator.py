@@ -1,5 +1,6 @@
 """Coordinator polling cadence, caches and device lifecycle in real Home Assistant."""
 
+import asyncio
 import math
 import time
 from contextlib import contextmanager
@@ -9,13 +10,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.myq import async_remove_config_entry_device
 from custom_components.myq import coordinator as coordinator_module
 from custom_components.myq.api.account_access import parse_account_access
-from custom_components.myq.api.errors import CannotConnect, RateLimited
+from custom_components.myq.api.errors import CannotConnect, CommandRejected, RateLimited
 from custom_components.myq.api.http import Response
 from custom_components.myq.api.management import Accessory
 from custom_components.myq.api.models import Device
@@ -284,7 +286,12 @@ async def test_account_access_is_cached_between_polls_but_not_after_errors(hass,
         await coordinator.async_refresh()
         read.assert_awaited_once()
         assert coordinator.data.account_access == grants
-        await coordinator.execute(AsyncMock()())  # Any command can follow a grant change.
+        await coordinator.execute(AsyncMock()())  # An accepted command changes no role.
+        await coordinator.async_refresh()
+        read.assert_awaited_once()
+        # A refusal can follow a role change.
+        with pytest.raises(HomeAssistantError):
+            await coordinator.execute(AsyncMock(side_effect=CommandRejected("refused"))())
         await coordinator.async_refresh()
         assert read.await_count == 2
         coordinator._access_cache = None
@@ -386,6 +393,10 @@ async def test_enabled_accessory_sensors_resume_polling_after_restart(hass, entr
             await coordinator.async_refresh()
         assert coordinator.data.accessory_errors[door.key] == "CannotConnect"
         assert door.key not in coordinator.data.accessories
+        # Turned off again, the sensor is removed (no reload) and polling stops.
+        registry.async_update_entity(battery, disabled_by=er.RegistryEntryDisabler.USER)
+        await hass.async_block_till_done()
+        assert coordinator._tracked_accessories == set()
     await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -447,12 +458,86 @@ async def test_camera_details_are_reused_until_a_command_or_their_ttl(
         await coordinator.async_refresh()
         await coordinator.async_refresh()
         read.assert_not_awaited()  # Read at setup moments ago; pushes cover changes.
-        await coordinator.execute(AsyncMock()())  # A camera setting shows only when re-read.
+        discover = coordinator.client.discover
+        polls = discover.await_count
+        await coordinator.execute(AsyncMock()())  # A door command: no camera changed.
+        await coordinator.async_refresh()
+        read.assert_not_awaited()
+        # A camera setting shows only when re-read: that camera is, and nothing else.
+        await coordinator.execute(AsyncMock()(), camera=camera_device.key)
+        assert read.await_count == 1
+        assert discover.await_count == polls + 2  # The door command's poll and one more.
         await coordinator.async_refresh()
         assert read.await_count == 1
         coordinator._camera_read_at[camera_device.key] -= CAMERA_TTL
         await coordinator.async_refresh()
         assert read.await_count == 2
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_refused_camera_command_reads_everything_again_at_once(
+    hass, just_booted, entry, door, camera_device, camera_details
+):
+    """A refusal can follow a change of role: the roles are read with a full poll, not
+    at the next scheduled one."""
+    coordinator = await setup(hass, entry, door, camera_device, camera_details)
+    with (
+        patch.object(
+            coordinator.client,
+            "discover",
+            AsyncMock(return_value={door.key: door, camera_device.key: camera_device}),
+        ) as discover,
+        patch.object(coordinator.video, "details", AsyncMock(return_value=camera_details)),
+    ):
+        generation = coordinator._cache_generation
+        with pytest.raises(HomeAssistantError):
+            await coordinator.execute(
+                AsyncMock(side_effect=CommandRejected("no role"))(), camera=camera_device.key
+            )
+        assert coordinator._cache_generation == generation + 1
+        discover.assert_awaited_once()
+        # Only an accepted change re-reads the camera alone.
+        await coordinator.execute(AsyncMock()(), camera=camera_device.key)
+        discover.assert_awaited_once()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_an_older_camera_read_finishing_later_does_not_replace_a_newer_one(
+    hass, entry, door, camera_device, camera_details
+):
+    """A status push's read that began before a poll's must not replace what the poll
+    read, nor be cached as fresh for the next 15 minutes."""
+    coordinator = await setup(hass, entry, door, camera_device, camera_details)
+    old = {**camera_details, "marker": "old"}
+    new = {**camera_details, "marker": "new"}
+    release = asyncio.Event()
+    reads = []
+
+    async def details(device):
+        reads.append(1)
+        if len(reads) == 1:
+            await release.wait()  # The push's read, slow to answer.
+            return old
+        return new
+
+    with (
+        patch.object(
+            coordinator.client,
+            "discover",
+            AsyncMock(return_value={door.key: door, camera_device.key: camera_device}),
+        ),
+        patch.object(coordinator.video, "details", AsyncMock(side_effect=details)),
+    ):
+        push = hass.async_create_task(coordinator._refresh_camera(camera_device.key))
+        await asyncio.sleep(0)
+        await coordinator.execute(AsyncMock()(), camera=camera_device.key)  # Reads "new".
+        assert coordinator.data.cameras[camera_device.key]["marker"] == "new"
+        release.set()
+        await push
+        assert coordinator.data.cameras[camera_device.key]["marker"] == "new"
+        coordinator._last_full = -math.inf
+        await coordinator.async_refresh()
+        assert coordinator.data.cameras[camera_device.key]["marker"] == "new"
     await hass.config_entries.async_unload(entry.entry_id)
 
 

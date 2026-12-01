@@ -6,7 +6,7 @@ of failure gets a translated summary, with the client's message as the detail.
 
 from typing import Any
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .api.errors import (
     AccessDenied,
@@ -55,5 +55,12 @@ def myq_error(err: MyQError) -> HomeAssistantError:
 
 def translated(key: str, **placeholders: str) -> HomeAssistantError:
     return HomeAssistantError(
+        translation_domain=DOMAIN, translation_key=key, translation_placeholders=placeholders
+    )
+
+
+def invalid(key: str, **placeholders: str) -> ServiceValidationError:
+    """An action called with input it cannot take: a value, a device or an entry."""
+    return ServiceValidationError(
         translation_domain=DOMAIN, translation_key=key, translation_placeholders=placeholders
     )

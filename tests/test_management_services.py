@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import voluptuous as vol
 from homeassistant.core import Context
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.myq.api.associations import associations
 from custom_components.myq.api.errors import CommandRejected
@@ -160,7 +161,15 @@ async def test_accessory_response_enables_battery_inventory(hass, integration, d
             return_response=True,
         )
     assert result["accessories"][0]["battery"] == "good"
-    assert door.key in entry.runtime_data._tracked_accessories
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    # Shown at once, so its battery sensor (off by default) is made...
+    assert coordinator.data.accessories[door.key] == (accessory,)
+    assert er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{door.key}:accessory_remote_battery"
+    )
+    # ...but not polled while that sensor stays off.
+    assert door.key not in coordinator._tracked_accessories
 
 
 async def test_services_outlive_entries_but_refuse_calls_without_one(hass, integration):
@@ -171,11 +180,12 @@ async def test_services_outlive_entries_but_refuse_calls_without_one(hass, integ
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert all(hass.services.has_service(DOMAIN, name) for name in SCHEMAS)
     coordinator.status_monitor.close.assert_awaited_once()
-    with pytest.raises(HomeAssistantError, match="registered MyQ device"):
+    # The caller's input is at fault, which Home Assistant reports without a traceback.
+    with pytest.raises(ServiceValidationError, match="registered MyQ device"):
         await hass.services.async_call(
             DOMAIN, "get_pins", {"device_id": device_id}, blocking=True, return_response=True
         )
-    with pytest.raises(HomeAssistantError, match="not loaded"):
+    with pytest.raises(ServiceValidationError, match="not loaded"):
         await hass.services.async_call(
             DOMAIN,
             "validate_session",

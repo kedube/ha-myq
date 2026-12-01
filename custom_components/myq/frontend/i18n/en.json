@@ -50,8 +50,7 @@
     "door_view": "Show door",
     "customize": "Customize",
     "details": "Details",
-    "light_on": "Light on",
-    "vacation": "Vacation mode",
+    "remotes_disabled": "Remotes disabled",
     "fault": "Fault {codes}",
     "battery": "Battery backup",
     "command_failed": "{name} did not accept the command.",
@@ -60,8 +59,7 @@
     "check_failed": "{name} could not be checked: {error}",
     "activity": "Recent activity",
     "no_activity": "No changes in the last 7 days",
-    "by": "by {name}",
-    "via": "via {source}"
+    "by": "by {name}"
   },
   "camera": {
     "live": "Live",

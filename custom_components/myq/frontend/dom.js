@@ -72,15 +72,6 @@ export function formatState(hass, stateObj, value) {
   return value ?? stateObj.state;
 }
 
-/** Readable MyQ activation sources; unknown values are shown as words. */
-const ACTIVATION_SOURCES = { myq_app: "MyQ app" };
-
-export function activationSource(value) {
-  if (!value || value === "unknown" || value === "unavailable") return "";
-  const text = ACTIVATION_SOURCES[value] ?? value.replaceAll("_", " ");
-  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
-}
-
 /** Entity name without the device name prefix that Home Assistant adds to friendly names. */
 export function entityLabel(stateObj, deviceName) {
   const name = stateObj?.attributes?.friendly_name ?? "";

@@ -58,8 +58,7 @@
     "door_view": "Pokaż bramę",
     "customize": "Dostosuj",
     "details": "Szczegóły",
-    "light_on": "Światło włączone",
-    "vacation": "Tryb urlopowy",
+    "remotes_disabled": "Piloty wyłączone",
     "fault": "Usterka {codes}",
     "battery": "Akumulator awaryjny",
     "command_failed": "{name}: polecenie nie zostało przyjęte.",
@@ -68,8 +67,7 @@
     "check_failed": "{name}: nie udało się sprawdzić stanu: {error}",
     "activity": "Ostatnia aktywność",
     "no_activity": "Brak zmian w ciągu ostatnich 7 dni",
-    "by": "przez {name}",
-    "via": "przez {source}"
+    "by": "przez {name}"
   },
   "camera": {
     "live": "Na żywo",

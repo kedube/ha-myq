@@ -11,12 +11,16 @@ const clock = installClock();
 /** Microphone tracks handed out, and the error the next request fails with. */
 const microphones = [];
 let microphoneError = null;
+/** While set, a microphone request waits for it, as for the browser's permission prompt. */
+let microphoneGate = null;
+let workletGate = null;
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: {
     mediaDevices: {
       async getUserMedia(constraints) {
         assert.equal(constraints.audio.echoCancellation, true);
+        if (microphoneGate) await microphoneGate;
         if (microphoneError) throw microphoneError;
         const track = { kind: "audio", enabled: true, stopped: false, stop() { this.stopped = true; } };
         microphones.push(track);
@@ -33,7 +37,12 @@ globalThis.AudioContext = class {
     this.closed = false;
     this.modules = [];
     this.destination = { name: "speakers" };
-    this.audioWorklet = { addModule: async (url) => this.modules.push(url) };
+    this.audioWorklet = {
+      addModule: async (url) => {
+        if (workletGate) await workletGate;
+        this.modules.push(url);
+      },
+    };
     contexts.push(this);
   }
   createMediaStreamSource(stream) {
@@ -102,6 +111,7 @@ globalThis.MediaStream = class {
 };
 
 const { CameraView } = await importFrontend("camera-view.js");
+const { TendTalk } = await importFrontend("talk.js");
 const { loadTranslations, t } = await importFrontend("i18n.js");
 await loadTranslations("en");
 
@@ -296,4 +306,26 @@ test("a camera that cannot talk shows no talk button", async (context) => {
   assert.ok(camera.live && camera.talkButton.hidden);
   camera.setTalk(TEND);
   assert.ok(!camera.live, "a new way to talk needs a new view");
+});
+
+test("a microphone allowed after the talk was closed is given back at once", async () => {
+  for (const step of ["permission", "worklet"]) {
+    let allow;
+    const gate = new Promise((resolve) => (allow = resolve));
+    if (step === "permission") microphoneGate = gate;
+    else workletGate = gate; // Allowed, then closed while the audio processing loads.
+    const before = { microphones: microphones.length, contexts: contexts.length };
+    const talk = new TendTalk(makeHass({}), TEND.speaker);
+    const preparing = talk.prepare();
+    await flush();
+    talk.close(); // The live view stopped while the browser was still asking.
+    allow();
+    await preparing;
+    microphoneGate = workletGate = null;
+    const opened = microphones.slice(before.microphones);
+    assert.equal(opened.length, 1, step);
+    assert.ok(opened[0].stopped, `${step}: the microphone is released`);
+    assert.ok(contexts.slice(before.contexts).every((context) => context.closed), step);
+    assert.equal(talk.microphone, null, step);
+  }
 });

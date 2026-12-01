@@ -22,6 +22,7 @@ from custom_components.myq.api.errors import (  # noqa: E402
     CannotConnect,
     ProtocolError,
     RateLimited,
+    ServiceTimeout,
 )
 
 
@@ -223,6 +224,8 @@ async def test_failures_hide_secrets_and_do_not_replay_posts(monkeypatch, code, 
         monkeypatch.setattr(http.session, "request", request)
         with pytest.raises(CannotConnect) as caught:
             await http.request("POST", IDENTITY + "/?secret=private-secret")
+        # A timeout, and only a timeout, says the service did not answer in time.
+        assert isinstance(caught.value, ServiceTimeout) is (expected == "timeout")
         assert expected in str(caught.value)
         assert "private-secret" not in str(caught.value)
         assert caught.value.__suppress_context__

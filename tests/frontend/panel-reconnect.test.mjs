@@ -38,3 +38,42 @@ test("the panel subscribes again after Home Assistant restarts", async () => {
   assert.equal(doorName(), "Front door");
   panel.remove();
 });
+
+test("a panel that was left lets go of the connection", async () => {
+  const connection = fakeConnection(async (callback) => {
+    callback({ doors: [], cameras: [], appearance: {}, settings: {}, accounts: [] });
+    return () => {};
+  });
+  const listeners = new Set();
+  const { addEventListener, removeEventListener } = connection;
+  connection.addEventListener = (type, callback) => {
+    listeners.add(callback);
+    addEventListener.call(connection, type, callback);
+  };
+  connection.removeEventListener = (type, callback) => {
+    listeners.delete(callback);
+    removeEventListener.call(connection, type, callback);
+  };
+  const hass = makeHass({ states: {}, connection });
+  for (let visit = 0; visit < 3; visit++) {
+    // Home Assistant makes a new panel element each time the panel is opened.
+    const panel = document.createElement("myq-panel");
+    document.body.append(panel);
+    panel.hass = hass;
+    panel.panel = { config: {} };
+    await flush();
+    assert.equal(listeners.size, 1);
+    panel.remove();
+    assert.equal(listeners.size, 0);
+  }
+  // Shown again, a panel listens again.
+  const panel = document.createElement("myq-panel");
+  document.body.append(panel);
+  panel.hass = hass;
+  await flush();
+  panel.remove();
+  document.body.append(panel);
+  await flush();
+  assert.equal(listeners.size, 1);
+  panel.remove();
+});

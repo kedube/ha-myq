@@ -83,6 +83,69 @@ test("fault chips display codes from this integration's structured fault attribu
   assert.match(card.shadowRoot.querySelector(".chip.fault").textContent, /42, 7/);
 });
 
+test("chips show disabled remotes and a backup battery that needs attention", async () => {
+  const chipsFor = async (extra, entities) => {
+    card?.remove();
+    await clock.advance(6000); // Cards share their subscription until the last one has gone.
+    const hass = doorHass("closed");
+    Object.assign(hass.states, extra);
+    hass.connection = makeHass({
+      states: {},
+      subscribe: answering(() => ({
+        doors: [{ ...door, entities: { ...door.entities, ...entities } }],
+        cameras: [], appearance: {}, settings: {},
+      })),
+    }).connection;
+    await mount(hass);
+    return [...card.shadowRoot.querySelectorAll(".chip")].map((chip) => [chip.className, chip.textContent]);
+  };
+  const state = (entity_id, value) => ({ [entity_id]: { entity_id, state: value, attributes: {} } });
+  // The switch that disables remotes and keypads, or the sensor where it is not offered.
+  assert.deepEqual(await chipsFor(state("switch.door_remotes", "on"), { lock_mode: "switch.door_remotes" }), [
+    ["chip remotes", "Remotes disabled"],
+  ]);
+  assert.deepEqual(
+    await chipsFor(state("binary_sensor.door_remotes", "on"), { in_vacation_mode: "binary_sensor.door_remotes" }),
+    [["chip remotes", "Remotes disabled"]],
+  );
+  assert.deepEqual(await chipsFor(state("switch.door_remotes", "off"), { lock_mode: "switch.door_remotes" }), []);
+  const battery = (value) =>
+    chipsFor(state("sensor.door_battery", value), { battery_backup_state: "sensor.door_battery" });
+  assert.equal((await battery("bad"))[0][0], "chip warning");
+  assert.equal((await battery("disconnected"))[0][0], "chip warning");
+  assert.equal((await battery("charging"))[0][0], "chip neutral");
+  assert.deepEqual(await battery("none"), [], "no backup battery fitted");
+});
+
+test("details list the remotes setting once where both its switch and sensor exist", async () => {
+  const hass = doorHass("closed");
+  Object.assign(hass.states, {
+    "switch.door_remotes": {
+      entity_id: "switch.door_remotes",
+      state: "on",
+      attributes: { friendly_name: "Door A Disable remotes" },
+    },
+    "binary_sensor.door_vacation": {
+      entity_id: "binary_sensor.door_vacation",
+      state: "on",
+      attributes: { friendly_name: "Door A Vacation mode" },
+    },
+  });
+  const entities = { ...door.entities, lock_mode: "switch.door_remotes", in_vacation_mode: "binary_sensor.door_vacation" };
+  hass.connection = makeHass({
+    states: {},
+    subscribe: answering(() => ({ doors: [{ ...door, entities }], cameras: [], appearance: {}, settings: {} })),
+  }).connection;
+  await mount(hass);
+  card.shadowRoot.querySelector("button.details-toggle").click();
+  await clock.advance(0);
+  const labels = [...card.shadowRoot.querySelectorAll(".detail-label")].map((label) => label.textContent);
+  assert.equal(labels.length, 3, "the door, the switch and the camera");
+  assert.ok(labels.some((label) => /Disable remotes/.test(label)));
+  assert.ok(!labels.some((label) => /Vacation mode/.test(label)));
+  assert.equal(card.shadowRoot.querySelectorAll(".chip.remotes").length, 1);
+});
+
 test("only a card on screen fetches a snapshot after its door moves", async () => {
   await mount(doorHass("closed"));
   const doorCard = card.shadowRoot.querySelector(".door-card");

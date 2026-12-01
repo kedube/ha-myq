@@ -92,12 +92,19 @@ class MyQFirmware(MyQEntity, UpdateEntity):
 
     @property
     def supported_features(self) -> UpdateEntityFeature:
-        # A camera with firmware waiting has release notes (hw/firmwareInfo).
-        installed, latest, _ = self._read()
+        installed, latest, progress = self._read()
         device = self.device
-        if device is not None and device.is_camera and latest and latest != installed:
-            return UpdateEntityFeature.RELEASE_NOTES
-        return UpdateEntityFeature(0)
+        features = UpdateEntityFeature(0)
+        if device is None or not device.is_camera:
+            return features
+        # A camera with firmware waiting has release notes (hw/firmwareInfo).
+        if latest and latest != installed:
+            features |= UpdateEntityFeature.RELEASE_NOTES
+        # A camera says when it is installing firmware (status.upgradeInProgress), such as
+        # an update started in the MyQ app; Home Assistant shows it only with PROGRESS.
+        if progress is not None:
+            features |= UpdateEntityFeature.PROGRESS
+        return features
 
     @property
     def release_url(self) -> str | None:

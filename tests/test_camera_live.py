@@ -15,6 +15,8 @@ from homeassistant.components.camera import (
 from homeassistant.exceptions import HomeAssistantError
 from webrtc_models import RTCIceCandidateInit
 
+from custom_components.myq import camera as camera_module
+from custom_components.myq.api.account_access import AccountAccess
 from custom_components.myq.api.errors import (
     AuthenticationError,
     CannotConnect,
@@ -314,7 +316,92 @@ async def test_invalid_camera_alias_does_not_break_core_poll_snapshot(live_camer
     assert not coordinator._known_aliases
 
 
-async def test_one_viewer_limit_applies_during_startup_and_cleanup(hass, live_camera):
+async def test_unreadable_roles_keep_a_shared_accounts_cameras_on_the_connection(live_camera):
+    coordinator = live_camera.camera.coordinator
+    account = coordinator.data.devices[live_camera.camera.device_key].account_id
+    alias = {"tend-alias-distinct-from-CAM123"}
+    with patch.object(coordinator.status_monitor, "update_aliases") as update:
+        shared = {account: AccountAccess(account, "family")}
+        coordinator._update_status_aliases(replace(coordinator.data, account_access=shared))
+        assert update.call_args.args[0] == alias
+        # A failed read knows only the accounts the user created, not this one.
+        coordinator._update_status_aliases(
+            replace(coordinator.data, account_access={}, account_access_error="CannotConnect")
+        )
+        assert update.call_args.args[0] == alias
+        # A good read that no longer lists the account does drop its cameras.
+        coordinator._update_status_aliases(replace(coordinator.data, account_access={}))
+        assert update.call_args.args[0] == set()
+
+
+async def test_a_viewer_arriving_during_a_start_or_close_waits_for_it(hass, live_camera):
+    """Two cards for one camera, or a dialog closed and opened again at once: the second
+    viewer joins the view once it has started, or starts the next one once it has closed."""
+    live_camera.block_start()
+    camera = live_camera.camera
+    messages = []
+    pending = asyncio.create_task(
+        camera.async_handle_async_webrtc_offer("offer", "first", messages.append)
+    )
+    await asyncio.sleep(0)
+    stream = live_camera.instances[0]
+    await stream.entered.wait()
+    second = asyncio.create_task(
+        camera.async_handle_async_webrtc_offer("offer", "second", messages.append)
+    )
+    await asyncio.sleep(0.01)
+    assert not second.done() and len(live_camera.instances) == 1
+    stream.release.set()
+    await pending
+    await second
+    assert not any(getattr(message, "code", None) == "busy" for message in messages)
+    assert len(live_camera.instances) == 1
+    assert camera._live_sessions["second"] is stream  # Joined the view that started.
+    stream.close_release.clear()
+    camera.close_webrtc_session("first")
+    camera.close_webrtc_session("second")
+    await stream.close_entered.wait()
+    third = asyncio.create_task(
+        camera.async_handle_async_webrtc_offer("offer", "third", messages.append)
+    )
+    await asyncio.sleep(0.01)
+    assert not third.done()  # Waits for the view to close...
+    stream.close_release.set()
+    async with asyncio.timeout(2):
+        while len(live_camera.instances) < 2:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+    live_camera.instances[1].release.set()
+    await third
+    await hass.async_block_till_done()
+    assert stream.closed  # ...then starts the next.
+    assert camera._live_sessions["third"] is live_camera.instances[1]
+
+
+async def test_a_viewer_that_closes_while_waiting_never_joins(hass, live_camera):
+    live_camera.block_start()
+    camera = live_camera.camera
+    messages = []
+    pending = asyncio.create_task(
+        camera.async_handle_async_webrtc_offer("offer", "first", messages.append)
+    )
+    await asyncio.sleep(0)
+    stream = live_camera.instances[0]
+    await stream.entered.wait()
+    second = asyncio.create_task(
+        camera.async_handle_async_webrtc_offer("offer", "second", messages.append)
+    )
+    await asyncio.sleep(0.01)
+    camera.close_webrtc_session("second")
+    with pytest.raises(asyncio.CancelledError):
+        await second
+    stream.release.set()
+    await pending
+    assert set(camera._live_sessions) == {"first"} and camera._live_waits == {}
+    assert len(live_camera.instances) == 1
+
+
+async def test_a_view_that_takes_too_long_still_turns_a_viewer_away(hass, live_camera, monkeypatch):
+    monkeypatch.setattr(camera_module, "JOIN_WAIT_SECONDS", 0.01)
     live_camera.block_start()
     camera = live_camera.camera
     messages = []
@@ -326,17 +413,8 @@ async def test_one_viewer_limit_applies_during_startup_and_cleanup(hass, live_ca
     await stream.entered.wait()
     await camera.async_handle_async_webrtc_offer("offer", "second", messages.append)
     assert messages[-1].code == "busy"
-    assert len(live_camera.instances) == 1
     stream.release.set()
     await pending
-    stream.close_release.clear()
-    camera.close_webrtc_session("first")
-    await stream.close_entered.wait()
-    await camera.async_handle_async_webrtc_offer("offer", "second", messages.append)
-    assert messages[-1].code == "busy"
-    stream.close_release.set()
-    await hass.async_block_till_done()
-    assert stream.closed
 
 
 async def test_late_failure_releases_viewer_and_allows_reopen(live_camera):
@@ -384,11 +462,21 @@ async def test_failed_callback_does_not_allow_replacement_before_startup_unwinds
     )
     await asyncio.sleep(0)
     try:
-        assert retry.done()
-        await retry
-        assert replacement_messages[0].code == "busy"
-    finally:
+        assert not retry.done()  # It waits for the failed start to unwind...
         first.release.set()
+        await pending
+        async with asyncio.timeout(2):
+            while len(live_camera.instances) < 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+        replacement = live_camera.instances[1]
+        await replacement.entered.wait()
+        # ...then starts afresh, its bookkeeping untouched by the old start's.
+        assert camera._live_starts.get("viewer") is retry
+        replacement.release.set()
+        await retry
+        assert camera._live_sessions["viewer"] is replacement
+        assert not any(getattr(message, "code", None) == "busy" for message in replacement_messages)
+    finally:
         for stream in live_camera.instances:
             stream.release.set()
         await asyncio.gather(pending, retry)

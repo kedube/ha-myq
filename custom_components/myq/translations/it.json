@@ -16,11 +16,18 @@
           "browser": "Accedi invece alla pagina di MyQ nel tuo browser. Email e password non servono e non vengono inviate."
         }
       },
+      "mfa_method": {
+        "title": "Verifica MyQ",
+        "description": "Scegli come MyQ ti invia il codice di verifica.",
+        "data": {
+          "response": "Metodo di verifica"
+        }
+      },
       "mfa": {
         "title": "Verifica MyQ",
-        "description": "{instruction}",
+        "description": "Inserisci il codice di verifica che MyQ ti ha inviato.",
         "data": {
-          "response": "Risposta di verifica"
+          "response": "Codice di verifica"
         }
       },
       "browser": {

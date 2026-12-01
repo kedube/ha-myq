@@ -107,7 +107,8 @@ FIELDS: dict[str, Flag] = {
     "is_unattended_close_allowed": Flag(),
     # Lock mode in the app (c2.java:224 lockModelEnabled): remotes and keypads disabled.
     "in_vacation_mode": Flag(),
-    "camera_online": Flag(BinarySensorDeviceClass.CONNECTIVITY),
+    # Offline is what it reports: a Wi-Fi lock gateway is online only while its camera is.
+    "camera_online": Flag(BinarySensorDeviceClass.CONNECTIVITY, offline=True),
     "low_battery": Flag(BinarySensorDeviceClass.BATTERY, offline=True),
     "auto_relock_enabled": Flag(),
     "allow_auto_relock": Flag(),

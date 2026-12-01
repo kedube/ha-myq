@@ -6,6 +6,8 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.components.climate import ClimateEntityFeature
+from homeassistant.core import State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
@@ -22,7 +24,7 @@ from custom_components.myq.api.models import Device
 from custom_components.myq.const import DOMAIN
 from custom_components.myq.coordinator import Snapshot
 
-from .ha import MockConfigEntry, async_fire_time_changed
+from .ha import MockConfigEntry, async_fire_time_changed, mock_restore_cache_with_extra_data
 
 
 @pytest.fixture
@@ -354,6 +356,74 @@ async def test_ha_climate_services_and_permission_change(
                 blocking=True,
             )
         request.assert_not_awaited()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_turning_a_thermostat_off_and_on_goes_back_to_its_mode(
+    hass, enable_custom_integrations, tokens, payload
+):
+    """Voice assistants, the tile card's power button and climate.turn_off use these."""
+    payload["state"]["current_climate_setting"]["hvac_mode_setting"] = "heat"
+    thermostat = Device.parse("a", payload)
+    entry = MockConfigEntry(domain=DOMAIN, data={"tokens": tokens.as_dict()})
+    entry.add_to_hass(hass)
+    with patch.object(Client, "discover", AsyncMock(return_value={thermostat.key: thermostat})):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    entity_id = hass.states.async_all("climate")[0].entity_id
+    features = hass.states.get(entity_id).attributes["supported_features"]
+    assert features & ClimateEntityFeature.TURN_ON and features & ClimateEntityFeature.TURN_OFF
+    coordinator = entry.runtime_data
+    with (
+        patch.object(
+            coordinator.client.http, "request", AsyncMock(return_value=Response(204, {}, b""))
+        ) as request,
+        patch.object(coordinator, "async_request_refresh", AsyncMock()),
+    ):
+        await hass.services.async_call(
+            "climate", "turn_off", {"entity_id": entity_id}, blocking=True
+        )
+        assert request.call_args.kwargs["json"]["action"] == "off"
+        off = deepcopy(payload)
+        off["state"]["current_climate_setting"]["hvac_mode_setting"] = "off"
+        coordinator.async_set_updated_data(Snapshot({thermostat.key: Device.parse("a", off)}))
+        await hass.async_block_till_done()
+        # Heat, as before; Home Assistant's own choice would have been heat and cool.
+        await hass.services.async_call(
+            "climate", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
+        assert request.call_args.kwargs["json"]["action"] == "heat"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_thermostat_off_across_a_restart_still_goes_back_to_its_mode(
+    hass, enable_custom_integrations, tokens, payload
+):
+    payload["state"]["current_climate_setting"]["hvac_mode_setting"] = "off"
+    thermostat = Device.parse("a", payload)
+    entry = MockConfigEntry(domain=DOMAIN, data={"tokens": tokens.as_dict()})
+    entry.add_to_hass(hass)
+    with patch.object(Client, "discover", AsyncMock(return_value={thermostat.key: thermostat})):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    entity_id = hass.states.async_all("climate")[0].entity_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    # What it last ran in was saved before the restart.
+    mock_restore_cache_with_extra_data(hass, [(State(entity_id, "off"), {"last_on": "cool"})])
+    with patch.object(Client, "discover", AsyncMock(return_value={thermostat.key: thermostat})):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    with (
+        patch.object(
+            coordinator.client.http, "request", AsyncMock(return_value=Response(204, {}, b""))
+        ) as request,
+        patch.object(coordinator, "async_request_refresh", AsyncMock()),
+    ):
+        await hass.services.async_call(
+            "climate", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
+    assert request.call_args.kwargs["json"]["action"] == "cool"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

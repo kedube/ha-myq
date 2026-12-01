@@ -5,6 +5,92 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Czech, Danish, Russian and Swedish translations for the integration, and
+  Japanese for the sidebar panel and door card, so both now offer the same
+  languages.
+- Thermostats can be turned off and on by voice assistants, the tile card's
+  power button, `climate.turn_off` and `climate.turn_on`. Turning one on goes
+  back to the mode it last ran in, also after Home Assistant restarts.
+- A camera's firmware entity shows when the camera is installing an update,
+  such as one started in the MyQ app.
+- A TC camera's live video tries first the way that last brought its video, for
+  an hour, so a camera reached only through MyQ's relay or TLS channel doesn't
+  wait for the ways that fail for it. Its diagnostics show it as
+  `transport.mode_preferred`.
+
+### Changed
+
+- TC camera live video starts from the camera's first picture. The first
+  keyframe of each session reached no player, so every start waited for the
+  camera's next one.
+- A TC camera's live video is renewed while players keep their connection
+  when its video, or the connection to MyQ's camera service, drops after at
+  least a minute of streaming, as it already was when the camera stopped
+  sending. Before, players were cut off and turned away for 15 seconds.
+- A TC camera start that reached the camera but got no video any way is tried
+  again once at once. This replaces renewing a session that sent no video
+  within 8 seconds, which could no longer happen since each way waits for its
+  own first video.
+- A connection to MyQ's camera service that stops answering without closing,
+  after a router restart or an internet failover for example, is closed within
+  about a minute and a half on Linux, and signed in again. Before, every TC
+  camera start timed out until the system gave up on it, which can take 15
+  minutes or more.
+- A camera setting changed from Home Assistant re-reads only that camera.
+  Before, every command, a door's included, re-read every camera and the
+  account's roles on the next poll, and a camera setting waited for a full
+  poll. A change MyQ refuses still re-reads everything, the roles included.
+- When one of MyQ's services doesn't answer in time, its other reads wait for
+  the next poll instead of each waiting 30 seconds. What they read before stays
+  shown, and the read that got no answer goes last next time, so it can't hold
+  back the others. A read MyQ refuses is sent again after five minutes, or once
+  what it reads is changed from Home Assistant, not on every poll.
+- Door clips are looked for once for each new door history entry, when its
+  Activity event fires. They were looked for again on every poll for 10
+  minutes, though a link found later never reached the event.
+- A second viewer of a camera on MyQ's WebRTC route who arrives while the
+  live view starts or closes waits for it, up to 30 seconds, then joins it or
+  starts the next one, instead of being told the camera is busy.
+- If MyQ refuses three session renewals in a row for app verification
+  (401.122), Home Assistant asks you to sign in again, which gets a fresh App
+  Check proof. Before, devices stayed unavailable with nothing to say why.
+- An action called with input it can't take, such as an unknown device or an
+  option that isn't offered, is reported as a validation error.
+- Entity and action icons come from `icons.json`. Switches show their on and
+  off states, such as **Disable remotes** and **Status light**.
+- The panel and door card redraw their summary only when a door's state
+  changes, not on every state change in Home Assistant.
+
+### Fixed
+
+- Siren and saved-position (**Go to …**) buttons on a TC camera work while a
+  live view is open. They failed with `Tend signaling is not connected`.
+- Cameras on a MyQ account shared with you no longer leave the camera status
+  connection when MyQ's account roles can't be read. For TC cameras that
+  connection carries live video, which ended, and a rate limit could keep it
+  down for up to an hour.
+- A camera's details read after a status message no longer replace newer
+  details read meanwhile, which could then be kept for 15 minutes.
+- The `get_accessories` action no longer starts reading the opener's
+  accessories every five minutes until Home Assistant restarts. They are read
+  only while one of their battery sensors is enabled.
+- The panel's live view no longer leaves the microphone on when it is closed
+  while the browser is still asking for permission.
+- The sidebar panel no longer keeps every earlier copy of itself in memory each
+  time it is opened.
+- The door card shows when a door's remotes and keypads are disabled, and
+  highlights a backup battery that is faulty or disconnected. It showed those as
+  normal, and a battery chip for openers without a backup battery.
+- The dashboard card's documentation link opens this project.
+- A Wi-Fi lock gateway's **Camera connectivity** sensor turns off when the
+  camera goes offline, instead of becoming unavailable.
+- The **Smart Secure** switch moves to its new first camera when the cameras a
+  configuration uses change in the MyQ app. A second switch appeared, and the
+  first was left behind.
+- The two-step sign-in's instructions are translated.
+
 ## [0.48] - 2026-12-01
 
 ### Fixed

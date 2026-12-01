@@ -5,6 +5,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -22,6 +23,7 @@ from custom_components.myq.api.errors import (
 )
 from custom_components.myq.api.firebase import MAX_REGISTRATION_BYTES, FirebaseRegistration
 from custom_components.myq.api.http import Response
+from custom_components.myq.config_flow import MyQFlow
 from custom_components.myq.const import (
     CONF_ENABLE_CAMERAS,
     CONF_LIVE_PICTURE,
@@ -1141,3 +1143,26 @@ async def test_browser_step_without_a_debug_token_returns_to_credentials(hass):
     flow = hass.config_entries.flow._progress[result["flow_id"]]
     result = await flow.async_step_browser()
     assert result["step_id"] == "user"
+
+
+async def test_choosing_a_verification_method_and_entering_the_code_are_translated_steps(hass):
+    """Each has its own text in every language: the method choice, then the code."""
+    choices = {"sms": "Text message", "email": "Email"}
+    flow = MyQFlow()
+    flow.hass = hass
+    challenges = iter(
+        [SimpleNamespace(kind="code", choices={})]  # After the method was chosen.
+    )
+    flow._login = SimpleNamespace(challenge=SimpleNamespace(kind="method", choices=choices))
+
+    async def respond(value):
+        assert value == "sms"
+        flow._login.challenge = next(challenges)
+        return flow._login.challenge
+
+    flow._login.respond = respond
+    shown = await flow.async_step_mfa()
+    assert shown["step_id"] == "mfa_method" and not shown.get("description_placeholders")
+    assert shown["data_schema"]({"response": "sms"}) == {"response": "sms"}
+    shown = await flow.async_step_mfa_method({"response": "sms"})
+    assert shown["step_id"] == "mfa" and not shown.get("description_placeholders")

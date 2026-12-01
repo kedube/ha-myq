@@ -50,6 +50,13 @@ _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 LIVE_IMAGE_SECONDS = 2  # Reuse an encoded live frame briefly; frames keep arriving.
+# A viewer arriving while another's view of the same camera starts or closes waits this
+# long for it, then joins the view or starts the next one, rather than being turned away.
+JOIN_WAIT_SECONDS = 30
+# The video mode that last brought a TC camera's video is tried first for this long, so
+# a camera reached only over the relay or TLS channel skips the ways that fail for it.
+# After that, or once it fails, the usual order is tried again.
+MODE_MEMORY_SECONDS = 3600
 LEGACY_SUFFIX = ":recent_image"  # The camera's earlier ID: account:serial:recent_image.
 
 
@@ -288,7 +295,8 @@ class MyQCameraBase(MyQEntity, Camera):
                 "cam",
                 "enabled",
                 True,
-            )
+            ),
+            camera=self.device_key,
         )
 
     async def async_turn_off(self) -> None:
@@ -300,7 +308,8 @@ class MyQCameraBase(MyQEntity, Camera):
                 "cam",
                 "enabled",
                 False,
-            )
+            ),
+            camera=self.device_key,
         )
 
 
@@ -313,6 +322,8 @@ class MyQCamera(MyQCameraBase):
         self._live_sessions: dict[str, LiveSession] = {}
         self._senders: dict[str, WebRTCSendMessage] = {}
         self._live_starts: dict[str, asyncio.Task] = {}
+        # Offers waiting for another viewer's start or close (JOIN_WAIT_SECONDS).
+        self._live_waits: dict[str, asyncio.Task] = {}
         self._live_cleanup: set[asyncio.Task] = set()
 
     @callback
@@ -352,6 +363,14 @@ class MyQCamera(MyQCameraBase):
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
+        if pending := [*self._live_starts.values(), *self._live_cleanup]:
+            # Two cards for one camera, or a dialog closed and opened again at once. A
+            # viewer that closes meanwhile cancels the wait (close_webrtc_session).
+            self._live_waits[session_id] = cast(asyncio.Task, asyncio.current_task())
+            try:
+                await asyncio.wait(pending, timeout=JOIN_WAIT_SECONDS)
+            finally:
+                self._live_waits.pop(session_id, None)
         # Captured once: a poll may drop the device while this offer is still starting.
         device = self.device
         if device is None or not self.available or not self.is_on or not self._can_stream:
@@ -490,9 +509,10 @@ class MyQCamera(MyQCameraBase):
 
     @callback
     def close_webrtc_session(self, session_id: str) -> None:
-        if (pending := self._live_starts.get(session_id)) is not None:
-            if pending is not asyncio.current_task():
-                pending.cancel()
+        for tasks in (self._live_starts, self._live_waits):
+            if (pending := tasks.get(session_id)) is not None:
+                if pending is not asyncio.current_task():
+                    pending.cancel()
         self._senders.pop(session_id, None)
         if (stream := self._live_sessions.pop(session_id, None)) is not None:
             if any(item is stream for item in self._live_sessions.values()):
@@ -513,8 +533,10 @@ class MyQCamera(MyQCameraBase):
         super().close_webrtc_session(session_id)
 
     async def _close_live_views(self) -> None:
-        pending = list(self._live_starts.values())
-        for session_id in self._live_sessions.keys() | self._live_starts.keys():
+        pending = [*self._live_starts.values(), *self._live_waits.values()]
+        for session_id in (
+            self._live_sessions.keys() | self._live_starts.keys() | self._live_waits.keys()
+        ):
             self.close_webrtc_session(session_id)
         tasks = [
             task for task in [*pending, *self._live_cleanup] if task is not asyncio.current_task()
@@ -539,6 +561,8 @@ class MyQTendCamera(MyQCameraBase):
         self._stopping: set[asyncio.Task] = set()
         self._reported: str | None = None
         self._stopped_reported: str | None = None
+        # The mode that last brought video, and when (MODE_MEMORY_SECONDS).
+        self._working_mode: tuple[int, float] | None = None
 
     @property
     def _can_stream(self) -> bool:
@@ -605,9 +629,20 @@ class MyQTendCamera(MyQCameraBase):
             session.details, session.picture = details, self.coordinator.live_picture
             if features is not None and MODE_OVERRIDE in features:
                 session.skip_modes = override_modes(details)[0]
+            working = self._working_mode
+            if working is not None and time.monotonic() - working[1] < MODE_MEMORY_SECONDS:
+                session.preferred_mode = working[0]
             token = await self.coordinator.client.auth.access_token()
             await session.start(details["alias"], token)
         except BaseException as err:
+            # Once the camera's video modes failed, even the remembered one, the next start
+            # tries the usual order. A failure before any was tried says nothing of them.
+            if (
+                isinstance(err, MyQError)
+                and session is not None
+                and session.transport.get("modes_tried")
+            ):
+                self._working_mode = None
             if session is not None:
                 self._source.last_transport = session.transport
                 # Its own task: a start cancelled again while it cleans up (the reader
@@ -629,6 +664,8 @@ class MyQTendCamera(MyQCameraBase):
             self._source.opening = None
         self._reported = None
         self._source.last_transport = session.transport
+        if isinstance(mode := session.transport.get("video_mode"), int):
+            self._working_mode = mode, time.monotonic()
         return session
 
     async def _abandon(self, session: LegacyTendSession) -> None:

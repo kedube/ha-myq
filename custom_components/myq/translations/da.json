@@ -1,0 +1,1193 @@
+{
+  "title": "MyQ",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Forbind MyQ",
+        "description": "Indtast din MyQ-e-mail, adgangskode og dit debugtoken. Hvis MyQ beder om en bekræftelseskode, bliver du bedt om den i næste trin. Din adgangskode og dit debugtoken gemmes ikke.\n\nFor i stedet at logge ind på MyQ's side i en browser skal du slå **Log ind med en browser** til. Så skal du kun bruge debugtokenet.",
+        "data": {
+          "username": "E-mail",
+          "password": "Adgangskode",
+          "debug_token": "Debugtoken",
+          "browser": "Log ind med en browser"
+        },
+        "data_description": {
+          "debug_token": "Indsæt værdien af debugtokenet eller dets JSON-linje/-objekt. Lad feltet være tomt for at bruge en installeret myq_app_check.json.",
+          "browser": "Log i stedet ind på MyQ's side i din browser. E-mail og adgangskode er ikke nødvendige og sendes ikke."
+        }
+      },
+      "mfa_method": {
+        "title": "MyQ-bekræftelse",
+        "description": "Vælg, hvordan MyQ skal sende din bekræftelseskode.",
+        "data": {
+          "response": "Bekræftelsesmetode"
+        }
+      },
+      "mfa": {
+        "title": "MyQ-bekræftelse",
+        "description": "Indtast den bekræftelseskode, som MyQ har sendt dig.",
+        "data": {
+          "response": "Bekræftelseskode"
+        }
+      },
+      "browser": {
+        "title": "Log ind med en browser",
+        "description": "1. [Åbn MyQ's loginside]({authorize_url}) i en browser på en computer, og log ind. På en telefon med MyQ-appen åbnes appen muligvis i stedet.\n2. Når du er logget ind, forsøger browseren at åbne en adresse, der starter med `com.myqops://android`. Kopier hele adressen, og indsæt den nedenfor.\n\nHvis adressen ikke vises, skal du åbne browserens udviklerværktøjer (F12 i Chrome eller Edge) og kopiere den fra den meddelelse i konsollen, der starter med `Failed to launch 'com.myqops://android?`. Linket virker én gang og udløber efter 10 minutter.",
+        "data": {
+          "callback": "Adresse fra browseren"
+        },
+        "data_description": {
+          "callback": "Hele adressen com.myqops://android eller hele meddelelsen i konsollen, der indeholder den."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Forbind MyQ igen",
+        "description": "Din MyQ-session kunne ikke fornyes. Log ind på den samme konto igen. Din adgangskode og dit debugtoken gemmes ikke.\n\nFor i stedet at logge ind på MyQ's side i en browser skal du slå **Log ind med en browser** til. Så skal du kun bruge debugtokenet.",
+        "data": {
+          "username": "E-mail",
+          "password": "Adgangskode",
+          "debug_token": "Debugtoken",
+          "browser": "Log ind med en browser"
+        },
+        "data_description": {
+          "debug_token": "Indsæt værdien af debugtokenet eller dets JSON-linje/-objekt. Lad feltet være tomt for at bruge en installeret myq_app_check.json.",
+          "browser": "Log i stedet ind på MyQ's side i din browser. E-mail og adgangskode er ikke nødvendige og sendes ikke."
+        }
+      },
+      "finish": {
+        "title": "Fuldfør forbindelsen til MyQ",
+        "description": "Du er logget ind, men kontoen eller enhederne kunne ikke findes. Send formularen for at søge igen med den samme session."
+      }
+    },
+    "error": {
+      "invalid_auth": "MyQ afviste loginoplysningerne eller sessionen. Kontroller dine kontooplysninger, og start forfra, hvis bekræftelsessessionen er udløbet.",
+      "credentials_required": "Indtast din MyQ-e-mail og adgangskode, eller slå Log ind med en browser til.",
+      "invalid_code": "Bekræftelsen blev ikke gennemført. Kontroller koden, og prøv igen.",
+      "cannot_connect": "Kunne ikke oprette forbindelse til MyQ. Prøv igen senere.",
+      "access_denied": "MyQ afviste denne forespørgsel. Der kræves muligvis appverifikation eller yderligere kontotilladelser.",
+      "app_verification": "MyQ afviste verifikationen af applikationen (401.122).",
+      "unsupported_auth": "MyQ viste en login- eller bekræftelsesskærm, som denne integration endnu ikke understøtter. Se protokolnoterne; det kan kræve et appverifikationstoken eller en ny MFA-formular.",
+      "rate_limited": "MyQ har begrænset antallet af forespørgsler. Vent lidt, før du prøver igen.",
+      "protocol_error": "MyQ returnerede et uventet svar. Se integrationens protokolnoter. Der blev ikke tilføjet nogen konto.",
+      "browser_verification": "MyQ kræver et bekræftelsestrin i browseren, som denne integration ikke kan gennemføre.",
+      "browser_required": "MyQ viste en kontrol eller skærm, som kun en webbrowser kan gennemføre. Gør login færdigt med en browser.",
+      "invalid_callback": "Dette er ikke adressen fra det loginlink, der vises her. Indsæt hele adressen, der starter med com.myqops://android.",
+      "browser_expired": "Loginlinket er udløbet. Åbn det nye link, og log ind igen.",
+      "browser_auth_failed": "MyQ accepterede ikke dette login. Åbn det nye link, og log ind igen.",
+      "app_check_unavailable": "Kunne ikke hente appverifikation fra Firebase. Kontroller forbindelsen og registreringen, og prøv derefter igen.",
+      "app_check_expired": "Udbyderen af appverifikation returnerede et token, der er ved at udløbe. Prøv igen.",
+      "app_check_invalid": "Debugtokenet, konfigurationen af appverifikation eller det returnerede token er ugyldigt.",
+      "app_check_integrity": "Firebase afviste debugtokenet eller appregistreringen.",
+      "app_check_not_configured": "Indtast et debugtoken, eller installer myq_app_check.json i din Home Assistant-konfigurationsmappe.",
+      "app_check_config_unreadable": "Home Assistant kan ikke læse myq_app_check.json. Kontroller filens tilladelser i konfigurationsmappen.",
+      "app_check_config_invalid": "myq_app_check.json er ugyldig. Kontroller registreringskonfigurationen i loginvejledningen."
+    },
+    "abort": {
+      "already_configured": "Denne MyQ-konto er allerede konfigureret.",
+      "reauth_successful": "MyQ er forbundet igen.",
+      "unique_id_mismatch": "Log ind på den samme MyQ-konto som i den eksisterende integration.",
+      "invalid_auth": "Denne MyQ-session blev afvist. Start et nyt login."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MyQ-indstillinger",
+        "data": {
+          "poll_interval": "Opdateringsinterval (sekunder)",
+          "enable_cameras": "Find kameraer og hent billeder",
+          "live_sound": "Lyd i livevideo fra TC-kameraer",
+          "live_picture": "Billede i livevideo fra TC-kameraer",
+          "panel_enabled": "Vis garagepanelet i sidepanelet",
+          "panel_title": "Titel i sidepanelet",
+          "panel_icon": "Ikon i sidepanelet",
+          "panel_require_admin": "Kun administratorer kan åbne panelet"
+        },
+        "data_description": {
+          "live_sound": "Når den er slået fra, åbner livevideo ikke kameraets lydforbindelse. Kameraets højttaler virker stadig.",
+          "live_picture": "Hvad livevideo beder et TC-kamera om. Det gælder kun for sessionen: Kameraets gemte indstillinger, som MyQ-appen også bruger, ændres ikke.",
+          "panel_enabled": "Garageporte og kameraer på denne konto føjes automatisk til panelet.",
+          "panel_title": "Med flere MyQ-konti bestemmer den første konto, der viser panelet, dets titel og ikon.",
+          "panel_require_admin": "Portenes udseende kan kun ændres af administratorer."
+        }
+      }
+    }
+  },
+  "selector": {
+    "schedule_feature": {
+      "options": {
+        "floodlight": "Projektørlys",
+        "patrol_mode": "Patruljetilstand",
+        "privacy_mode": "Privatlivstilstand",
+        "voice_deter": "Stemmeafskrækkelse"
+      }
+    },
+    "weekday": {
+      "options": {
+        "monday": "Mandag",
+        "tuesday": "Tirsdag",
+        "wednesday": "Onsdag",
+        "thursday": "Torsdag",
+        "friday": "Fredag",
+        "saturday": "Lørdag",
+        "sunday": "Søndag"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Følg kameraets indstilling for automatisk justering, ligesom MyQ-appen",
+        "adjust": "Tilpas altid efter kameraets model og forbindelse",
+        "camera": "Behold kameraets egne indstillinger",
+        "fixed": "Kvalitet 3 ved 20 billeder i sekundet (tidligere versioner)"
+      }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 timer",
+        "four_hours": "4 timer",
+        "until_morning": "Indtil kl. 6.00 i morgen"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 timer",
+        "four_hours": "4 timer"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Forbindelse"
+      },
+      "sensor_comm_error": {
+        "name": "Kommunikationsfejl i portsensor"
+      },
+      "dps_low_battery_mode": {
+        "name": "Lavt batteri i portsensor"
+      },
+      "monitor_only_mode": {
+        "name": "Kun overvågning"
+      },
+      "is_unattended_open_allowed": {
+        "name": "Fjernåbning tilladt"
+      },
+      "is_unattended_close_allowed": {
+        "name": "Fjernlukning tilladt"
+      },
+      "in_vacation_mode": {
+        "name": "Fjernbetjeninger slået fra"
+      },
+      "camera_online": {
+        "name": "Kameraforbindelse"
+      },
+      "low_battery": {
+        "name": "Lavt batteri"
+      },
+      "auto_relock_enabled": {
+        "name": "Automatisk genlåsning aktiveret"
+      },
+      "allow_auto_relock": {
+        "name": "Automatisk genlåsning tilgængelig"
+      },
+      "is_managed": {
+        "name": "Administreret af MyQ"
+      },
+      "attached_work_light_error_present": {
+        "name": "Arbejdslys ikke parret"
+      },
+      "failed_credential_lockout_active": {
+        "name": "PIN-spærring"
+      },
+      "failed_credential_lockout_enabled": {
+        "name": "Beskyttelse med PIN-spærring"
+      },
+      "faults": {
+        "name": "Fejl"
+      },
+      "backup_battery_problem": {
+        "name": "Problem med backupbatteri"
+      },
+      "safety_sensors": {
+        "name": "Justering af sikkerhedssensorer"
+      },
+      "lock_calibration": {
+        "name": "Låsekalibrering"
+      },
+      "lock_door": {
+        "name": "Dør"
+      },
+      "camera_charging": {
+        "name": "Oplader"
+      }
+    },
+    "button": {
+      "left": {
+        "name": "Panorer til venstre"
+      },
+      "right": {
+        "name": "Panorer til højre"
+      },
+      "up": {
+        "name": "Vip op"
+      },
+      "down": {
+        "name": "Vip ned"
+      },
+      "zoom_in": {
+        "name": "Zoom ind"
+      },
+      "zoom_out": {
+        "name": "Zoom ud"
+      },
+      "stop": {
+        "name": "Stop kamerabevægelse"
+      },
+      "siren_on": {
+        "name": "Lad sirenen lyde i 10 sekunder"
+      },
+      "siren_off": {
+        "name": "Stop sirenen"
+      },
+      "talkback_on": {
+        "name": "Slå mikrofonen til i 30 sekunder"
+      },
+      "talkback_off": {
+        "name": "Slå mikrofonen fra"
+      },
+      "go_to_position": {
+        "name": "Gå til {position}"
+      },
+      "clear_pin_lockout": {
+        "name": "Ophæv PIN-spærring"
+      },
+      "calibrate_lock": {
+        "name": "Kalibrer lås"
+      }
+    },
+    "camera": {
+      "camera": {
+        "name": "Kamera"
+      }
+    },
+    "cover": {
+      "door": {
+        "state_attributes": {
+          "door_state": {
+            "name": "Portstatus",
+            "state": {
+              "open": "Åben",
+              "closed": "Lukket",
+              "opening": "Åbner",
+              "closing": "Lukker",
+              "stopped": "Stoppet"
+            }
+          }
+        }
+      }
+    },
+    "event": {
+      "activity": {
+        "name": "Aktivitet",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "open": "Åbnet",
+              "closed": "Lukket",
+              "on": "Tændt",
+              "off": "Slukket",
+              "locked": "Låst",
+              "unlocked": "Låst op",
+              "stopped": "Stoppet",
+              "accessed": "Tilgået",
+              "call_answered": "Opkald besvaret",
+              "call_unanswered": "Opkald ubesvaret",
+              "expired": "Udløbet",
+              "attempted": "Forsøgt",
+              "assigned_remote": "Fjernbetjening tildelt",
+              "unassigned_remote": "Tildeling af fjernbetjening ophævet",
+              "failed_to_close": "Lukning mislykkedes",
+              "failed_to_lock": "Låsning mislykkedes",
+              "other": "Andet"
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "camera_light": {
+        "name": "Kameralys {number}"
+      }
+    },
+    "media_player": {
+      "speaker": {
+        "name": "Højttaler"
+      }
+    },
+    "number": {
+      "speaker_volume": {
+        "name": "Højttalerlydstyrke"
+      },
+      "time_to_close": {
+        "name": "Tid til lukning (0 slår fra)"
+      },
+      "motion_sensitivity": {
+        "name": "Bevægelsesfølsomhed"
+      },
+      "siren_volume": {
+        "name": "Sirenelydstyrke"
+      },
+      "temperature_alert_lower": {
+        "name": "Nedre grænse for temperaturadvarsel"
+      },
+      "temperature_alert_upper": {
+        "name": "Øvre grænse for temperaturadvarsel"
+      },
+      "chime_volume": {
+        "name": "Dørklokkens lydstyrke"
+      }
+    },
+    "select": {
+      "light_timer": {
+        "name": "Timer for portåbnerens lys",
+        "state": {
+          "90": "90 sekunder",
+          "150": "150 sekunder",
+          "210": "210 sekunder",
+          "270": "270 sekunder"
+        }
+      },
+      "auto_relock_delay": {
+        "name": "Forsinkelse for automatisk genlåsning",
+        "state": {
+          "30": "30 sekunder",
+          "60": "60 sekunder",
+          "90": "90 sekunder",
+          "120": "120 sekunder",
+          "180": "180 sekunder"
+        }
+      },
+      "automatic_lock_delay": {
+        "name": "Forsinkelse for automatisk låsning",
+        "state": {
+          "off": "Fra",
+          "30": "30 sekunder",
+          "60": "60 sekunder",
+          "90": "90 sekunder",
+          "120": "120 sekunder",
+          "180": "180 sekunder"
+        }
+      },
+      "rotation": {
+        "name": "Billedretning",
+        "state": {
+          "normal": "Normal",
+          "mirror": "Spejlvendt",
+          "mirror_flip": "Spejlvendt og vendt på hovedet",
+          "flip": "Vendt på hovedet"
+        }
+      },
+      "night_vision": {
+        "name": "Nattesyn",
+        "state": {
+          "off": "Fra",
+          "on": "Til",
+          "auto": "Auto"
+        }
+      },
+      "power_saver": {
+        "name": "Strømbesparelse",
+        "state": {
+          "auto": "Auto",
+          "on": "Til",
+          "off": "Fra"
+        }
+      },
+      "chime_type": {
+        "name": "Type af dørklokke",
+        "state": {
+          "mechanical": "Mekanisk",
+          "digital": "Digital"
+        }
+      },
+      "temperature_unit": {
+        "name": "Temperaturenhed",
+        "state": {
+          "celsius": "Celsius",
+          "fahrenheit": "Fahrenheit"
+        }
+      },
+      "camera_location": {
+        "name": "Placering",
+        "state": {
+          "inside_garage": "I garagen",
+          "front_door": "Hoveddør",
+          "back_door": "Bagdør",
+          "living_room": "Stue",
+          "bedroom": "Soveværelse",
+          "basement": "Kælder",
+          "other": "Andet"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Stemme til stemmeafskrækkelse"
+      },
+      "pin_lockout_attempts": {
+        "name": "Forsøg med forkert PIN"
+      },
+      "pin_lockout_duration": {
+        "name": "Spærretid ved forkert PIN",
+        "state": {
+          "60": "1 minut",
+          "120": "2 minutter",
+          "180": "3 minutter",
+          "240": "4 minutter",
+          "300": "5 minutter",
+          "600": "10 minutter",
+          "900": "15 minutter",
+          "1800": "30 minutter"
+        }
+      }
+    },
+    "sensor": {
+      "door_state": {
+        "name": "Portstatus"
+      },
+      "battery_backup_state": {
+        "name": "Backupbatteri",
+        "state": {
+          "idle": "Inaktiv",
+          "charging": "Oplader",
+          "bad": "Defekt",
+          "disconnected": "Frakoblet",
+          "none": "Intet",
+          "unknown": "Ukendt"
+        }
+      },
+      "absolute_cycle_count": {
+        "name": "Portcyklusser"
+      },
+      "wifi_signal_strength": {
+        "name": "Wi-Fi-signal"
+      },
+      "battery_percentage": {
+        "name": "Batteri"
+      },
+      "lamp_state": {
+        "name": "Lysstatus"
+      },
+      "offline_reason": {
+        "name": "Årsag til offline"
+      },
+      "lock_state": {
+        "name": "Låsestatus"
+      },
+      "bluetooth_connectability": {
+        "name": "Låseforbindelse"
+      },
+      "auto_relock_time": {
+        "name": "Forsinkelse for automatisk genlåsning"
+      },
+      "automatic_lock_state": {
+        "name": "Indstilling for automatisk låsning"
+      },
+      "door_sensor_state": {
+        "name": "Indstilling for dørsensor"
+      },
+      "door_sensor_calibration_status": {
+        "name": "Kalibrering af dørsensor"
+      },
+      "orientation": {
+        "name": "Låsens retning",
+        "state": {
+          "lefthand": "Venstrehængt",
+          "righthand": "Højrehængt",
+          "unknown": "Ukendt",
+          "calibrationfailure": "Kalibrering mislykkedes"
+        }
+      },
+      "failed_credential_lockout_frequency": {
+        "name": "Forsøg før PIN-spærring"
+      },
+      "failed_credential_lockout_duration_seconds": {
+        "name": "Varighed af PIN-spærring"
+      },
+      "last_update": {
+        "name": "Seneste statusændring"
+      },
+      "device_type": {
+        "name": "Enhedstype"
+      },
+      "video_res": {
+        "name": "Videoopløsning"
+      },
+      "video_fps": {
+        "name": "Billedhastighed for video"
+      },
+      "video_quality": {
+        "name": "Videokvalitet"
+      },
+      "camera_battery": {
+        "name": "Batteri"
+      },
+      "camera_power_source": {
+        "name": "Strømkilde",
+        "state": {
+          "ac": "Netstrøm",
+          "usb": "USB",
+          "battery": "Batteri",
+          "solar": "Solcelle",
+          "solar_battery": "Solcelle og batteri"
+        }
+      },
+      "camera_wifi_strength": {
+        "name": "Wi-Fi-styrke"
+      },
+      "accessory_battery": {
+        "name": "Batteri i {accessory}",
+        "state": {
+          "good": "Godt",
+          "low": "Lavt",
+          "critical": "Kritisk",
+          "unknown": "Ukendt"
+        }
+      }
+    },
+    "switch": {
+      "status_led": {
+        "name": "Status-LED"
+      },
+      "chime_enabled": {
+        "name": "Dørklokke"
+      },
+      "auto_tracking": {
+        "name": "Automatisk PTZ-sporing"
+      },
+      "wake_on_motion": {
+        "name": "Væk ved bevægelse"
+      },
+      "microphone": {
+        "name": "Mikrofon"
+      },
+      "motion_detection": {
+        "name": "Bevægelsesdetektering"
+      },
+      "motion_light": {
+        "name": "Bevægelsesaktiveret lys på portåbneren"
+      },
+      "auto_relock": {
+        "name": "Automatisk genlåsning"
+      },
+      "door_sensor": {
+        "name": "Dørsensor"
+      },
+      "lock_mode": {
+        "name": "Slå fjernbetjeninger fra"
+      },
+      "alert_rule": {
+        "name": "Notifikation: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Temperaturadvarsel"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Statuslys"
+      },
+      "pin_lockout": {
+        "name": "Spærring ved forkert PIN"
+      },
+      "voice_deterrent": {
+        "name": "Stemmeafskrækkelse"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    }
+  },
+  "exceptions": {
+    "session_ended": {
+      "message": "MyQ afsluttede sessionen. Forbind MyQ igen under Indstillinger > Enheder og tjenester."
+    },
+    "session_renewal": {
+      "message": "MyQ fornyede ikke sessionen denne gang. Det bliver forsøgt igen."
+    },
+    "rate_limited": {
+      "message": "MyQ begrænser antallet af forespørgsler. Prøv igen senere."
+    },
+    "access_denied": {
+      "message": "MyQ tillod ikke denne forespørgsel: {detail}"
+    },
+    "cannot_connect": {
+      "message": "Kunne ikke oprette forbindelse til MyQ: {detail}"
+    },
+    "command_uncertain": {
+      "message": "MyQ bekræftede ikke resultatet, så forespørgslen blev ikke gentaget: {detail}"
+    },
+    "command_rejected": {
+      "message": "Forespørgslen blev ikke gennemført: {detail}"
+    },
+    "unexpected_response": {
+      "message": "MyQ sendte et uventet svar: {detail}"
+    },
+    "myq_error": {
+      "message": "MyQ-forespørgslen mislykkedes: {detail}"
+    },
+    "temperature_or_range": {
+      "message": "Vælg én temperatur eller et interval for opvarmning og køling."
+    },
+    "temperature_needs_mode": {
+      "message": "En enkelt temperatur kræver tilstanden opvarmning eller køling."
+    },
+    "temperature_required": {
+      "message": "En måltemperatur for termostaten er påkrævet."
+    },
+    "whole_number": {
+      "message": "Værdien skal være et helt tal."
+    },
+    "whole_minutes": {
+      "message": "Tid til lukning skal være et helt antal minutter."
+    },
+    "unsupported_option": {
+      "message": "Den mulighed er ikke tilgængelig for denne enhed."
+    },
+    "setting_unavailable": {
+      "message": "Denne indstilling er ikke tilgængelig for denne enhed lige nu."
+    },
+    "no_lockout": {
+      "message": "Der er ingen aktiv spærring af kodetastaturet."
+    },
+    "entry_not_loaded": {
+      "message": "Den valgte MyQ-integration er ikke indlæst."
+    },
+    "device_not_found": {
+      "message": "Vælg én aktuelt registreret MyQ-enhed."
+    },
+    "legacy_entry": {
+      "message": "Denne post blev oprettet af Home Assistants tidligere MyQ-integration og kan ikke bruges. Slet den, og tilføj derefter MyQ igen."
+    },
+    "service_refused": {
+      "message": "MyQ afviste forespørgslen: {detail}"
+    }
+  },
+  "services": {
+    "validate_session": {
+      "name": "Valider session",
+      "description": "Skrivebeskyttet kontrol af identitet, konto og enheder med valgfri fornyelse af token. Returnerer antal uden loginoplysninger eller identifikatorer. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integration",
+          "description": "Den MyQ-konfigurationspost, der skal kontrolleres."
+        },
+        "refresh": {
+          "name": "Bekræft fornyelse af token",
+          "description": "Forny sessionen, gem de nye tokens, og bekræft, at identiteten er den samme."
+        }
+      }
+    },
+    "get_accessories": {
+      "name": "Hent tilbehør",
+      "description": "Læs portåbnerens parrede tilbehør, og aktiver batteridiagnostik for det i denne indlæste integration. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "rename_accessory": {
+      "name": "Omdøb tilbehør",
+      "description": "Omdøb et parret tilbehør (1 til 24 tegn, ikke allerede brugt på den portåbner), og vent på bekræftelse fra enheden. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "accessory_serial": {
+          "name": "Tilbehørets serienummer",
+          "description": "Vælg et eksisterende tilbehør fra get_accessories."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Navn på det eksisterende tilbehør eller den eksisterende PIN-kode."
+        }
+      }
+    },
+    "remove_accessory": {
+      "name": "Fjern tilbehør",
+      "description": "Fjern et parret tilbehør, og vent på bekræftelse af, at det er fjernet. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "accessory_serial": {
+          "name": "Tilbehørets serienummer",
+          "description": "Vælg et eksisterende tilbehør fra get_accessories."
+        }
+      }
+    },
+    "set_auto_relock": {
+      "name": "Indstil automatisk genlåsning",
+      "description": "Indstil automatisk genlåsning på en understøttet ældre lås, og vent på bekræftelse fra enheden. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "enabled": {
+          "name": "Aktiveret",
+          "description": "Ønsket aktiveringstilstand."
+        },
+        "seconds": {
+          "name": "Forsinkelse",
+          "description": "Låsens egen forsinkelse for automatisk genlåsning i sekunder."
+        }
+      }
+    },
+    "get_schedules": {
+      "name": "Hent tidsplaner",
+      "description": "Læs tidsplaner for en eksisterende konfiguration af en kamerafunktion. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "feature": {
+          "name": "Kamerafunktion",
+          "description": "Funktion, der hører til den eksisterende workflowkonfiguration."
+        }
+      }
+    },
+    "set_schedule_enabled": {
+      "name": "Slå tidsplan til eller fra",
+      "description": "Aktiver eller deaktiver en eksisterende workflowtidsplan for et kamera, og bekræft ændringen. En tidsplan kan ikke aktiveres, mens den overlapper en anden aktiveret tidsplan for samme funktion. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "feature": {
+          "name": "Kamerafunktion",
+          "description": "Funktion, der hører til den eksisterende workflowkonfiguration."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "En eksisterende konfiguration, der hører til den valgte enhed og funktion."
+        },
+        "schedule_id": {
+          "name": "Tidsplan-ID",
+          "description": "Eksisterende tidsplan-ID; udelad, når du tilføjer en tidsplan."
+        },
+        "enabled": {
+          "name": "Aktiveret",
+          "description": "Ønsket aktiveringstilstand."
+        }
+      }
+    },
+    "save_schedule": {
+      "name": "Gem tidsplan",
+      "description": "Tilføj eller opdater en workflowtidsplan for et kamera, og bekræft, at den er gennemført. Uden et konfigurations-ID oprettes den første understøttede funktionskonfiguration kun, hvis der ikke findes nogen. En aktiveret tidsplan må ikke overlappe en anden aktiveret tidsplan for samme funktion. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "feature": {
+          "name": "Kamerafunktion",
+          "description": "Funktion, der hører til den eksisterende workflowkonfiguration."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Eksisterende konfigurations-ID. Udelad kun for at oprette den første understøttede funktionskonfiguration."
+        },
+        "schedule_id": {
+          "name": "Tidsplan-ID",
+          "description": "Eksisterende tidsplan-ID; udelad, når du tilføjer en tidsplan."
+        },
+        "label": {
+          "name": "Etiket",
+          "description": "Tidsplanens etiket."
+        },
+        "days": {
+          "name": "Dage",
+          "description": "Ugedage i den eksisterende konfigurations tidszone."
+        },
+        "start_time": {
+          "name": "Starttidspunkt",
+          "description": "Lokal tid i formatet HH:mm:00."
+        },
+        "end_time": {
+          "name": "Sluttidspunkt",
+          "description": "Lokal tid i formatet HH:mm:00; forskellig fra starttidspunktet."
+        },
+        "enabled": {
+          "name": "Aktiveret",
+          "description": "Ønsket aktiveringstilstand."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Slet tidsplan",
+      "description": "Slet en eksisterende workflowtidsplan for et kamera, og bekræft, at den er fjernet. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "feature": {
+          "name": "Kamerafunktion",
+          "description": "Funktion, der hører til den eksisterende workflowkonfiguration."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "En eksisterende konfiguration, der hører til den valgte enhed og funktion."
+        },
+        "schedule_id": {
+          "name": "Tidsplan-ID",
+          "description": "Eksisterende tidsplan-ID; udelad, når du tilføjer en tidsplan."
+        }
+      }
+    },
+    "get_pins": {
+      "name": "Hent PIN-koder",
+      "description": "Læs navne, ID'er, adgang og status for PIN-koder til en fjernstyret lås. Selve PIN-koderne returneres aldrig. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "save_pin": {
+      "name": "Gem PIN-kode",
+      "description": "Opret eller opdater en PIN-kode til en fjernstyret lås ud fra en privat lokal fil, og vent på, at den er synkroniseret. Integrationen gemmer ikke PIN-koden; fjern filen efter brug. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Navn på det eksisterende tilbehør eller den eksisterende PIN-kode."
+        },
+        "pin_file": {
+          "name": "Privat PIN-fil",
+          "description": "Navnet på en JSON-fil direkte i HA-konfigurationsmappen med cifrene under nøglen \"pin\"; filen skal ejes af HA og kun kunne læses af ejeren. Kun dette filnavn sendes via tjenestebussen."
+        },
+        "pin_id": {
+          "name": "PIN-ID",
+          "description": "Eksisterende ID fra get_pins; udelad for at tilføje."
+        }
+      }
+    },
+    "delete_pin": {
+      "name": "Slet PIN-kode",
+      "description": "Slet en PIN-kode til en fjernstyret lås, og vent på bekræftelse af, at den er fjernet. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "pin_id": {
+          "name": "PIN-ID",
+          "description": "Eksisterende ID fra get_pins; udelad for at tilføje."
+        }
+      }
+    },
+    "get_guests": {
+      "name": "Hent gæster",
+      "description": "Læs eksisterende MyQ-gæster og deres tidsplaner for tilladte enheder. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "set_guest_devices": {
+      "name": "Angiv gæsteenheder",
+      "description": "Erstat enhedslisten i en eksisterende gæstetidsplan, og bevar dens tidsbegrænsninger. Kun enhedstyper, som MyQ-appen lader dig dele, accepteres. Hvis et videokodetastatur fjernes, slettes gæstens PIN-kode på det ikke; fjern den i appen først. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "account_user_id": {
+          "name": "Gæste-ID",
+          "description": "En eksisterende gæst fra get_guests."
+        },
+        "access_schedule_id": {
+          "name": "Gæstens adgangstidsplan",
+          "description": "Eksisterende gæstetidsplan fra get_guests."
+        },
+        "allowed_serials": {
+          "name": "Serienumre på tilladte enheder",
+          "description": "Eksisterende enheder i den samme MyQ-konto. En tom liste fjerner al adgang til enheder for denne tidsplan."
+        }
+      }
+    },
+    "remove_guest": {
+      "name": "Fjern gæst",
+      "description": "Tilbagekald en eksisterende gæsts adgang, og bekræft, at gæsten er fjernet. Ejere og medejere kan ikke fjernes med denne handling. I modsætning til MyQ-appen sletter den ikke først gæstens PIN-koder på kodetastaturer; fjern dem i appen på forhånd. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "account_user_id": {
+          "name": "Gæste-ID",
+          "description": "En eksisterende gæst fra get_guests."
+        }
+      }
+    },
+    "assign_accessory": {
+      "name": "Tildel tilbehør",
+      "description": "Tildel et parret tilbehør til en eksisterende gæst, der allerede har adgang til portåbneren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "accessory_serial": {
+          "name": "Tilbehørets serienummer",
+          "description": "Vælg et eksisterende tilbehør fra get_accessories."
+        },
+        "account_user_id": {
+          "name": "Gæste-ID",
+          "description": "En eksisterende gæst fra get_guests."
+        }
+      }
+    },
+    "set_auto_lock": {
+      "name": "Indstil automatisk låsning",
+      "description": "Konfigurer automatisk låsning på en understøttet lås med indbygget Wi-Fi. Nul slår det fra; understøttede forsinkelser er 30, 60, 90, 120 og 180 sekunder. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "seconds": {
+          "name": "Forsinkelse",
+          "description": "Forsinkelse i sekunder, før låsen låser sig selv; 0 slår automatisk låsning fra."
+        }
+      }
+    },
+    "set_door_sensor": {
+      "name": "Indstil dørsensor",
+      "description": "Aktiver eller deaktiver en konfigureret og kalibreret dørsensor på en lås med indbygget Wi-Fi, og bekræft den rapporterede tilstand. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "enabled": {
+          "name": "Aktiveret",
+          "description": "Ønsket aktiveringstilstand."
+        }
+      }
+    },
+    "rename_device": {
+      "name": "Omdøb enhed",
+      "description": "Omdøb en MyQ-enhed i MyQ-kontoen (op til 24 tegn, som i appen), og bekræft det nye navn. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "Nyt MyQ-navn, 1 til 24 tegn."
+        }
+      }
+    },
+    "get_device_history": {
+      "name": "Hent enhedshistorik",
+      "description": "Returner én side af enhedens MyQ-aktivitetshistorik, ældste først: hvad der skete, hvornår og af hvem. Brugeridentifikatorer udelades. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "continuation": {
+          "name": "Fortsættelse",
+          "description": "Fortsættelsesværdi fra et tidligere svar til at læse den næste side."
+        }
+      }
+    },
+    "get_alerts": {
+      "name": "Hent notifikationer",
+      "description": "Returner enhedens MyQ-notifikationsregler, om hver af dem er aktiveret, og hvornår kontoens pause for bevægelsesnotifikationer fra kameraer slutter. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "snooze_alerts": {
+      "name": "Sæt notifikationer på pause",
+      "description": "Sæt bevægelsesnotifikationer fra alle kameraer i enhedens konto på pause med MyQ-appens valgmuligheder: 2 timer, 4 timer eller indtil kl. 6.00 i morgen. Ejere og medejere. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "duration": {
+          "name": "Varighed",
+          "description": "Hvor længe pausen varer."
+        }
+      }
+    },
+    "cancel_alert_snooze": {
+      "name": "Annuller pause for notifikationer",
+      "description": "Afslut pausen for bevægelsesnotifikationer fra kameraer i enhedens konto. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "get_thermostat_programs": {
+      "name": "Hent termostatprogrammer",
+      "description": "Returner forudindstillinger og tidsplaner for en tilknyttet termostat (skrivebeskyttet). Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Hent porte på kodetastatur",
+      "description": "Returner portene på et videokodetastatur: den knap, hver port ligger på, dens navn, og om den er parret med en portåbner. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Omdøb port på kodetastatur",
+      "description": "Omdøb en port på et videokodetastatur, der ikke er parret med en portåbner; en parret port får portåbnerens navn. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "door_number": {
+          "name": "Portnummer",
+          "description": "Den knap på kodetastaturet, som porten ligger på, 1 til 9."
+        },
+        "name": {
+          "name": "Navn",
+          "description": "1 til 24 tegn."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Hent Smart Secure",
+      "description": "Returner kontoens Smart Secure-konfigurationer: om hver af dem er slået til, dens kameraer og handlinger, dens pause og dens tidsplaner. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Sæt Smart Secure på pause",
+      "description": "Sæt en Smart Secure-konfiguration på pause i 2 eller 4 timer, ligesom MyQ-appen gør. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Fra Hent Smart Secure."
+        },
+        "duration": {
+          "name": "Varighed",
+          "description": "Hvor længe pausen varer."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Afslut pause for Smart Secure",
+      "description": "Afslut pausen for en Smart Secure-konfiguration. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Fra Hent Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Gem Smart Secure-tidsplan",
+      "description": "Tilføj en tidsplan til en Smart Secure-konfiguration, eller ændr en eksisterende. Et sluttidspunkt før starttidspunktet fortsætter ind i næste dag; 00:00:00 til 23:59:59 er hele dagen. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Fra Hent Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Tidsplan-ID",
+          "description": "Udelad for at tilføje en tidsplan."
+        },
+        "label": {
+          "name": "Etiket",
+          "description": "1 til 64 tegn."
+        },
+        "days": {
+          "name": "Dage",
+          "description": "Ugedage i den eksisterende konfigurations tidszone."
+        },
+        "start_time": {
+          "name": "Starttidspunkt",
+          "description": "Lokal tid, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Sluttidspunkt",
+          "description": "Lokal tid, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Aktiveret",
+          "description": "Om tidsplanen er slået til."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Slet Smart Secure-tidsplan",
+      "description": "Slet en tidsplan fra en Smart Secure-konfiguration. Hvis den sidste tidsplan slettes, slås Smart Secure fra, som MyQ-appen advarer om. Kun kontoejeren. Kræver en Home Assistant-administrator.",
+      "fields": {
+        "device_id": {
+          "name": "Enhed",
+          "description": "Aktuelt registreret MyQ-enhed."
+        },
+        "configuration_id": {
+          "name": "Konfigurations-ID",
+          "description": "Fra Hent Smart Secure."
+        },
+        "schedule_id": {
+          "name": "Tidsplan-ID",
+          "description": "Eksisterende tidsplan-ID; udelad, når du tilføjer en tidsplan."
+        }
+      }
+    }
+  }
+}

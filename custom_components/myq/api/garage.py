@@ -15,13 +15,24 @@ from urllib.parse import quote
 from .account_access import AccountAccess
 from .client import Client
 from .const import GDO
-from .errors import AccessDenied, CannotConnect, CommandRejected, ProtocolError, ServiceRefused
+from .errors import (
+    AccessDenied,
+    CannotConnect,
+    CommandRejected,
+    ProtocolError,
+    ServiceRefused,
+    ServiceTimeout,
+    refused,
+)
 from .models import Device
 
 LIGHT_TIMER_SECONDS = (90, 150, 210, 270)
 _ENDPOINTS = ("lighttimer", "timetoclose", "worklight_settings")
 _READ_TTL = 1800  # The app reads these only on its settings screens.
 _UNSUPPORTED_TTL = 3600
+# A setting the service refused or answered unreadably is not asked for again for this
+# long: a refusal that keeps coming back costs a request every few minutes, not a poll's.
+_REFUSED_TTL = 300
 
 
 def supports_garage_settings(device: Device | None) -> TypeGuard[Device]:
@@ -113,6 +124,8 @@ class GarageSettings:
         self.owner_access = owner_access
         self._cache: dict[tuple[str, str], _CachedSettings] = {}
         self._epochs: dict[tuple[str, str], int] = {}
+        # Settings refused lately: until when, and the refusal (_REFUSED_TTL).
+        self._refused: dict[tuple[str, str], tuple[float, AccessDenied | ProtocolError]] = {}
 
     @staticmethod
     def _path(device: Device, endpoint: str) -> str:
@@ -121,26 +134,38 @@ class GarageSettings:
             f"{quote(device.serial, safe='')}/{endpoint}"
         )
 
-    async def _read(
-        self, device: Device, endpoint: str, *, force: bool = False
-    ) -> dict[str, int | bool]:
-        key = device.key, endpoint
-        epoch = self._epochs.get(key, 0)
-        generation = (
+    @staticmethod
+    def _generation(device: Device) -> tuple:
+        return (
             device.device_type,
             device.model,
             device.capabilities,
             repr(device.state.get("firmware_version")),
         )
-        cached = self._cache.get(key)
+
+    def _cached(self, device: Device, endpoint: str) -> dict[str, int | bool] | None:
+        cached = self._cache.get((device.key, endpoint))
         if (
-            not force
-            and cached is not None
-            and cached.generation == generation
+            cached is not None
+            and cached.generation == self._generation(device)
             and cached.expires > time.monotonic()
         ):
             return dict(cached.value)
+        return None
+
+    async def _read(
+        self, device: Device, endpoint: str, *, force: bool = False
+    ) -> dict[str, int | bool]:
+        key = device.key, endpoint
+        epoch = self._epochs.get(key, 0)
+        if not force and (cached := self._cached(device, endpoint)) is not None:
+            return cached
+        refusal = self._refused.get(key)
+        if not force and refusal is not None and refusal[0] > time.monotonic():
+            # A fresh traceback each time: the stored one would grow with every raise.
+            raise refusal[1].with_traceback(None)
         self._cache.pop(key, None)
+        self._refused.pop(key, None)
         try:
             response = await self.client.request("GET", GDO, self._path(device, endpoint))
             value = _decode(endpoint, response.json())
@@ -148,25 +173,46 @@ class GarageSettings:
             # An opener without this setting answers 404 or 405. Other refusals and
             # malformed or transient responses must not permanently disable support.
             if err.status not in {404, 405}:
+                self._refused[key] = time.monotonic() + _REFUSED_TTL, err
                 raise
             value = {}
+        except (AccessDenied, ProtocolError) as err:
+            if refused(err):
+                self._refused[key] = time.monotonic() + _REFUSED_TTL, err
+            raise
         ttl = _READ_TTL if value else _UNSUPPORTED_TTL
         # Reads started before/during a mutation cannot restore invalidated state.
         if self._epochs.get(key, 0) == epoch:
-            self._cache[key] = _CachedSettings(generation, time.monotonic() + ttl, value)
+            self._cache[key] = _CachedSettings(
+                self._generation(device), time.monotonic() + ttl, value
+            )
         return dict(value)
 
     async def read(self, device: Device) -> dict[str, int | bool]:
+        """The opener's settings. A timeout stops the read and reaches the caller, which
+        can still show what is cached (cached())."""
         if not supports_garage_settings(device) or not device.online:
             return {}
         result: dict[str, int | bool] = {}
         for endpoint in _ENDPOINTS:
             try:
                 result.update(await self._read(device, endpoint))
+            except ServiceTimeout:
+                # The service did not answer: its other settings would wait as long.
+                raise
             except (AccessDenied, CannotConnect, ProtocolError):
                 # An optional setting cannot take the door or sibling settings
                 # offline. Authentication and rate limiting still reach the caller.
                 continue
+        return result
+
+    def cached(self, device: Device) -> dict[str, int | bool]:
+        """The settings read lately, without sending a request."""
+        if not supports_garage_settings(device) or not device.online:
+            return {}
+        result: dict[str, int | bool] = {}
+        for endpoint in _ENDPOINTS:
+            result.update(self._cached(device, endpoint) or {})
         return result
 
     async def _write(

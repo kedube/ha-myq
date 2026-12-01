@@ -58,8 +58,7 @@
     "door_view": "Zobrazit vrata",
     "customize": "Přizpůsobit",
     "details": "Podrobnosti",
-    "light_on": "Světlo svítí",
-    "vacation": "Režim dovolené",
+    "remotes_disabled": "Ovladače vypnuty",
     "fault": "Porucha {codes}",
     "battery": "Záložní baterie",
     "command_failed": "{name}: příkaz nebyl přijat.",
@@ -68,8 +67,7 @@
     "check_failed": "{name}: stav se nepodařilo zkontrolovat: {error}",
     "activity": "Nedávná aktivita",
     "no_activity": "Za posledních 7 dní beze změn",
-    "by": "Spuštěno: {name}",
-    "via": "přes {source}"
+    "by": "Spuštěno: {name}"
   },
   "camera": {
     "live": "Živě",

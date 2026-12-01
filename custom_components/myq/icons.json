@@ -1,0 +1,229 @@
+{
+  "entity": {
+    "button": {
+      "left": {
+        "default": "mdi:arrow-left"
+      },
+      "right": {
+        "default": "mdi:arrow-right"
+      },
+      "up": {
+        "default": "mdi:arrow-up"
+      },
+      "down": {
+        "default": "mdi:arrow-down"
+      },
+      "zoom_in": {
+        "default": "mdi:magnify-plus"
+      },
+      "zoom_out": {
+        "default": "mdi:magnify-minus"
+      },
+      "stop": {
+        "default": "mdi:stop"
+      },
+      "siren_on": {
+        "default": "mdi:alarm-light"
+      },
+      "siren_off": {
+        "default": "mdi:alarm-light-off"
+      },
+      "talkback_on": {
+        "default": "mdi:microphone"
+      },
+      "talkback_off": {
+        "default": "mdi:microphone-off"
+      },
+      "go_to_position": {
+        "default": "mdi:crosshairs-gps"
+      },
+      "clear_pin_lockout": {
+        "default": "mdi:lock-reset"
+      },
+      "calibrate_lock": {
+        "default": "mdi:lock-reset"
+      }
+    },
+    "event": {
+      "activity": {
+        "default": "mdi:history"
+      }
+    },
+    "number": {
+      "time_to_close": {
+        "default": "mdi:garage-variant"
+      },
+      "chime_volume": {
+        "default": "mdi:volume-high"
+      }
+    },
+    "select": {
+      "temperature_unit": {
+        "default": "mdi:thermometer"
+      },
+      "light_timer": {
+        "default": "mdi:lightbulb-on-10"
+      },
+      "auto_relock_delay": {
+        "default": "mdi:timer-lock"
+      },
+      "automatic_lock_delay": {
+        "default": "mdi:lock-clock"
+      },
+      "camera_location": {
+        "default": "mdi:map-marker"
+      },
+      "voice_deterrent_voice": {
+        "default": "mdi:account-voice"
+      },
+      "pin_lockout_attempts": {
+        "default": "mdi:lock-clock"
+      },
+      "pin_lockout_duration": {
+        "default": "mdi:lock-clock"
+      }
+    },
+    "switch": {
+      "temperature_alert": {
+        "default": "mdi:thermometer-alert",
+        "state": {
+          "off": "mdi:thermometer-off"
+        }
+      },
+      "motion_light": {
+        "default": "mdi:lightbulb-auto",
+        "state": {
+          "off": "mdi:lightbulb-auto-outline"
+        }
+      },
+      "auto_relock": {
+        "default": "mdi:lock-clock"
+      },
+      "door_sensor": {
+        "default": "mdi:door-closed"
+      },
+      "lock_mode": {
+        "default": "mdi:remote",
+        "state": {
+          "on": "mdi:remote-off"
+        }
+      },
+      "alert_rule": {
+        "default": "mdi:bell-badge",
+        "state": {
+          "off": "mdi:bell-off"
+        }
+      },
+      "smart_secure": {
+        "default": "mdi:shield-home",
+        "state": {
+          "off": "mdi:shield-off"
+        }
+      },
+      "chime_light": {
+        "default": "mdi:led-on",
+        "state": {
+          "off": "mdi:led-off"
+        }
+      },
+      "pin_lockout": {
+        "default": "mdi:lock-alert"
+      }
+    }
+  },
+  "services": {
+    "validate_session": {
+      "service": "mdi:account-check"
+    },
+    "get_accessories": {
+      "service": "mdi:remote"
+    },
+    "rename_accessory": {
+      "service": "mdi:rename-box"
+    },
+    "remove_accessory": {
+      "service": "mdi:delete"
+    },
+    "set_auto_relock": {
+      "service": "mdi:lock-clock"
+    },
+    "get_schedules": {
+      "service": "mdi:calendar-clock"
+    },
+    "set_schedule_enabled": {
+      "service": "mdi:calendar-check"
+    },
+    "save_schedule": {
+      "service": "mdi:calendar-edit"
+    },
+    "delete_schedule": {
+      "service": "mdi:calendar-remove"
+    },
+    "get_pins": {
+      "service": "mdi:dialpad"
+    },
+    "save_pin": {
+      "service": "mdi:form-textbox-password"
+    },
+    "delete_pin": {
+      "service": "mdi:delete"
+    },
+    "get_guests": {
+      "service": "mdi:account-multiple"
+    },
+    "set_guest_devices": {
+      "service": "mdi:account-key"
+    },
+    "remove_guest": {
+      "service": "mdi:account-remove"
+    },
+    "assign_accessory": {
+      "service": "mdi:link-variant"
+    },
+    "set_auto_lock": {
+      "service": "mdi:lock-clock"
+    },
+    "set_door_sensor": {
+      "service": "mdi:door-closed"
+    },
+    "rename_device": {
+      "service": "mdi:rename-box"
+    },
+    "get_device_history": {
+      "service": "mdi:history"
+    },
+    "get_alerts": {
+      "service": "mdi:bell"
+    },
+    "snooze_alerts": {
+      "service": "mdi:bell-sleep"
+    },
+    "cancel_alert_snooze": {
+      "service": "mdi:bell-ring"
+    },
+    "get_thermostat_programs": {
+      "service": "mdi:thermostat"
+    },
+    "get_smart_secure": {
+      "service": "mdi:shield-home"
+    },
+    "snooze_smart_secure": {
+      "service": "mdi:shield-off"
+    },
+    "end_smart_secure_snooze": {
+      "service": "mdi:shield-check"
+    },
+    "save_smart_secure_schedule": {
+      "service": "mdi:calendar-edit"
+    },
+    "delete_smart_secure_schedule": {
+      "service": "mdi:calendar-remove"
+    },
+    "get_keypad_doors": {
+      "service": "mdi:dialpad"
+    },
+    "rename_keypad_door": {
+      "service": "mdi:rename-box"
+    }
+  }
+}

@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import socket
 import struct
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,6 +12,7 @@ from custom_components.myq.api import tend, tend_legacy
 from custom_components.myq.api.errors import (
     AccessDenied,
     CannotConnect,
+    NoVideo,
     ProtocolError,
     SignalingFailed,
 )
@@ -631,6 +633,74 @@ async def test_a_direct_connection_without_video_goes_to_the_relay_without_a_rep
         await legacy.session.close()
 
 
+async def test_a_start_whose_camera_sends_no_video_any_way_says_so(legacy, monkeypatch):
+    """The camera was reached but sent nothing: its owner tries a fresh start at once."""
+    monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
+    monkeypatch.setattr(tend_legacy, "FIRST_VIDEO_SECONDS", 0.01)
+    sending(legacy, missing=1, silent={1, 2})
+    legacy.login(INVENTORY + "+RTP=1")
+    answer(legacy, {mode: accept_mode(mode) for mode in (9, 10)})
+    with pytest.raises(NoVideo, match="No video came within 0.01 seconds"):
+        await legacy.session.start("owner:camera", "token")
+
+
+async def test_a_start_that_reached_a_silent_camera_says_so_whatever_failed_after(
+    legacy, monkeypatch
+):
+    monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
+    monkeypatch.setattr(tend_legacy, "FIRST_VIDEO_SECONDS", 0.01)
+    monkeypatch.setattr(tend_legacy, "OFFER_TIMEOUT", 0.05)
+    sending(legacy, silent={0})
+    legacy.login(INVENTORY + "+RTP=1")
+    answer(legacy, {9: accept_mode(9)})  # The relay's request goes unanswered.
+    with pytest.raises(NoVideo, match="No video came within 0.01 seconds"):
+        await legacy.session.start("owner:camera", "token")
+    assert legacy.session.transport["mode_results"] == [
+        "No video came within 0.01 seconds",
+        "The camera did not answer the video request",
+    ]
+
+
+async def test_a_start_that_never_reaches_video_is_not_a_no_video_failure(legacy):
+    def failing(on_record, on_end):
+        media = MagicMock(
+            start=AsyncMock(side_effect=CannotConnect("UDP blocked")), close=AsyncMock()
+        )
+        legacy.receivers.append(media)
+        return media
+
+    legacy.receiver(failing)
+    legacy.login()
+    answer(legacy, {9: accept_mode(9)})
+    with pytest.raises(CannotConnect, match="UDP blocked") as raised:
+        await legacy.session.start("owner:camera", "token")
+    assert not isinstance(raised.value, NoVideo)
+
+
+async def test_the_mode_that_last_brought_video_is_tried_first(legacy, channels):
+    legacy.login(INVENTORY + "+RTP=1", **CHANNEL_LOGIN)
+    legacy.session.preferred_mode = 0
+    modes = answer(legacy, {mode: accept_mode(mode) for mode in (9, 10, 0)})
+    await legacy.session.start("owner:camera", "token")
+    try:
+        assert modes == [0] and not legacy.receivers and len(channels) == 1
+        assert legacy.session.transport["mode_preferred"] == 0
+    finally:
+        await legacy.session.close()
+
+
+@pytest.mark.parametrize(
+    ("preferred", "expected"),
+    [(None, [9, 9, 10, 0]), (9, [9, 9, 10, 0]), (10, [10, 9, 9, 0]), (0, [0, 9, 9, 10])],
+)
+def test_a_preferred_mode_leads_the_usual_order(preferred, expected):
+    values = {"RTP": "1"}
+    assert tend_legacy._modes(values, b"key", True, frozenset(), preferred) == expected
+    # One that is not offered, or is listed as failing, changes nothing.
+    assert tend_legacy._modes(values, b"key", False, frozenset(), 0) == [9, 9, 10]
+    assert tend_legacy._modes(values, b"key", True, frozenset({10}), 10) == [9, 9, 0]
+
+
 async def test_video_that_ends_while_awaited_fails_the_start(legacy, monkeypatch):
     monkeypatch.setattr(LegacyTendSession, "_first_video", REAL_FIRST_VIDEO)
 
@@ -693,6 +763,7 @@ async def test_udp_failure_falls_back_through_the_relay_to_the_tls_channel(legac
             "camera_listed_by": "alias",
             "video_mode": 0,
             "modes_tried": [9, 9, 10, 0],
+            "mode_preferred": None,
             "mode_results": ["UDP blocked", "UDP blocked", "UDP blocked", "connected"],
             "modes_skipped": [],
             "camera_lists_rtp": True,
@@ -1024,6 +1095,27 @@ async def test_diagnostics_say_when_tend_listed_the_camera_under_its_opener(lega
         await connection.close()
 
 
+async def test_a_siren_or_preset_during_a_view_goes_over_the_shared_connection(legacy):
+    connection = await shared(legacy)
+    view = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    start = asyncio.create_task(view.start("owner:camera", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    legacy.feed(accept())
+    await start
+    try:
+        await view.send_to("owner:camera", "trigger-siren-action", (("31", "01"),))
+        await view.send_to("owner:camera", "set-ptz", (("G", "2"),))
+        sent = [f for f in await commands(legacy) if not f.data.startswith(b"require-video")]
+        assert [(parse_properties(f.options)["CX_DSTID"], f.data) for f in sent[-2:]] == [
+            ("owner:camera", b"trigger-siren-action|owner|31|01|"),
+            ("owner:camera", b"set-ptz|owner|G|2|"),
+        ]
+        assert view.connected  # A command is not the end of the view.
+    finally:
+        await view.close()
+        await connection.close()
+
+
 async def test_views_share_one_signed_in_connection_and_take_turns_asking(legacy):
     statuses = []
     connection = await shared(legacy, statuses)
@@ -1110,6 +1202,36 @@ async def test_a_kick_out_ends_the_connection_and_every_view_on_it(legacy):
         await view.wait_closed()
     await view.close()
     await connection.close()
+
+
+async def test_a_dropped_shared_connection_ends_its_views_as_a_dropped_service(legacy):
+    """Not a refusal: a start under way is tried again, a view that streamed is renewed."""
+    connection = await shared(legacy)
+    view = tend_legacy.LegacyTendSession({"OPENER-1"}, connection)
+    starting = asyncio.create_task(view.start("owner:camera", "token"))
+    await sent_count(legacy, b"require-video-send|owner|9|", 1)
+    legacy.feed(accept())
+    await starting
+    legacy.reader.feed_eof()
+    with pytest.raises(SignalingFailed, match="Tend camera signaling disconnected"):
+        async with asyncio.timeout(1):
+            await view.wait_closed()
+    await view.close()
+    await connection.close()
+
+
+def test_a_connection_that_goes_silent_is_ended_by_the_system():
+    sock = MagicMock()
+    writer = MagicMock(get_extra_info=MagicMock(return_value=sock))
+    tend._end_when_silent(writer)
+    options = {call.args[1]: call.args[2] for call in sock.setsockopt.call_args_list}
+    assert options[socket.SO_KEEPALIVE] == 1
+    if hasattr(socket, "TCP_USER_TIMEOUT"):
+        assert options[socket.TCP_USER_TIMEOUT] == tend.TCP_USER_TIMEOUT_MS
+    # A system without an option keeps the connection as it is.
+    sock.setsockopt.side_effect = OSError("not supported")
+    tend._end_when_silent(writer)
+    tend._end_when_silent(MagicMock(get_extra_info=MagicMock(return_value=None)))
 
 
 async def test_a_view_needs_its_shared_connection_signed_in(legacy):

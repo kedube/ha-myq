@@ -71,7 +71,8 @@ class MyQCameraSwitch(MyQEntity, SwitchEntity):
                 self.section,
                 self.key,
                 value,
-            )
+            ),
+            camera=self.device_key,
         )
 
     async def async_turn_on(self, **kwargs: Any) -> None:

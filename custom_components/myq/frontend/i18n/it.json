@@ -50,8 +50,7 @@
     "door_view": "Mostra porta",
     "customize": "Personalizza",
     "details": "Dettagli",
-    "light_on": "Luce accesa",
-    "vacation": "Modalità vacanza",
+    "remotes_disabled": "Telecomandi disattivati",
     "fault": "Guasto {codes}",
     "battery": "Batteria di riserva",
     "command_failed": "{name} non ha accettato il comando.",
@@ -60,8 +59,7 @@
     "check_failed": "Impossibile verificare {name}: {error}",
     "activity": "Attività recente",
     "no_activity": "Nessuna modifica negli ultimi 7 giorni",
-    "by": "da {name}",
-    "via": "tramite {source}"
+    "by": "da {name}"
   },
   "camera": {
     "live": "In diretta",

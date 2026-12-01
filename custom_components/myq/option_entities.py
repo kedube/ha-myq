@@ -8,6 +8,8 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 
 from .api.camera_settings import supported as camera_supports
 from .api.camera_settings import value as camera_value
@@ -24,7 +26,7 @@ from .api.device_options import (
     lockout_settings,
 )
 from .entity import MyQEntity
-from .exceptions import translated
+from .exceptions import invalid, translated
 
 
 def location_option(location: str) -> str:
@@ -103,7 +105,6 @@ class MyQCameraLocation(MyQEntity, SelectEntity):
     """Where a standalone camera is, as set in the app's camera settings."""
 
     _attr_translation_key = "camera_location"
-    _attr_icon = "mdi:map-marker"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = [location_option(location) for location in CAMERA_LOCATIONS]
 
@@ -124,7 +125,7 @@ class MyQCameraLocation(MyQEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         device = self.device
         if option not in self.options or device is None or not self.available:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         await self.coordinator.async_set_camera_location(
             device, CAMERA_LOCATIONS[self.options.index(option)]
         )
@@ -134,15 +135,13 @@ class MyQSmartSecure(MyQEntity, SwitchEntity):
     """Smart Secure: this camera, with any others chosen, acts on a person it sees."""
 
     _attr_translation_key = "smart_secure"
-    _attr_icon = "mdi:shield-home"
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, device, configuration_id: str) -> None:
         super().__init__(coordinator, device, f"smart_secure_{configuration_id}")
         self.configuration_id = configuration_id
 
-    @property
-    def configuration(self):
+    def _listed(self):
         device = self.device
         if device is None:
             return None
@@ -152,12 +151,30 @@ class MyQSmartSecure(MyQEntity, SwitchEntity):
         return None
 
     @property
+    def configuration(self):
+        """Its configuration, while this camera is still the one its switch is on."""
+        item = self._listed()
+        home = smart_secure_home(self.coordinator, item) if item is not None else None
+        return item if home is not None and home.key == self.device_key else None
+
+    @property
     def available(self) -> bool:
         return (
             super().available
             and _owner(self.coordinator, self.device)
             and self.configuration is not None
         )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # Its first trigger camera changed (in the MyQ app): the switch is offered on that
+        # camera now, so this one goes rather than staying as a duplicate, then an orphan.
+        item = self._listed()
+        home = smart_secure_home(self.coordinator, item) if item is not None else None
+        if home is not None and home.key != self.device_key and self.registry_entry is not None:
+            er.async_get(self.hass).async_remove(self.entity_id)
+            return
+        super()._handle_coordinator_update()
 
     @property
     def is_on(self):
@@ -199,7 +216,6 @@ class MyQVoiceDeterrentVoice(MyQEntity, SelectEntity):
     """The voice the camera's voice deterrent speaks; chosen while it is on."""
 
     _attr_translation_key = "voice_deterrent_voice"
-    _attr_icon = "mdi:account-voice"
     _attr_entity_category = EntityCategory.CONFIG
 
     @property
@@ -232,8 +248,10 @@ class MyQVoiceDeterrentVoice(MyQEntity, SelectEntity):
         voices, device = self.voices, self.device
         index = voices.index(option) if voices is not None else None
         if index is None or device is None or not self.available:
-            raise translated("unsupported_option")
-        await self.coordinator.execute(self.coordinator.camera_settings.set_voice(device, index))
+            raise invalid("unsupported_option")
+        await self.coordinator.execute(
+            self.coordinator.camera_settings.set_voice(device, index), camera=device.key
+        )
 
 
 class _DeviceOption(MyQEntity):
@@ -259,8 +277,6 @@ class _DeviceOption(MyQEntity):
 class MyQChimeLight(_DeviceOption, SwitchEntity):
     """The Wi-Fi chime's status light."""
 
-    _attr_icon = "mdi:led-on"
-
     @property
     def available(self) -> bool:
         return super().available and self.is_on is not None
@@ -280,7 +296,6 @@ class MyQChimeLight(_DeviceOption, SwitchEntity):
 class MyQChimeVolume(_DeviceOption, NumberEntity):
     """The Wi-Fi chime's volume, 0 to 100, as the app's slider."""
 
-    _attr_icon = "mdi:volume-high"
     _attr_mode = NumberMode.SLIDER
     _attr_native_min_value, _attr_native_max_value = CHIME_VOLUME
     _attr_native_step = 1
@@ -296,14 +311,13 @@ class MyQChimeVolume(_DeviceOption, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         if not float(value).is_integer():
-            raise translated("whole_number")
+            raise invalid("whole_number")
         await self._run(self.coordinator.options.set_chime(self.device, volume=int(value)))
 
 
 class MyQPinLockout(_DeviceOption, SwitchEntity):
     """Whether too many wrong PINs lock the keypad for a while."""
 
-    _attr_icon = "mdi:lock-alert"
     owner_only = False
 
     @property
@@ -325,7 +339,6 @@ class MyQPinLockout(_DeviceOption, SwitchEntity):
 class MyQPinLockoutChoice(_DeviceOption, SelectEntity):
     """How many wrong PINs lock the keypad (frequency), or for how long."""
 
-    _attr_icon = "mdi:lock-clock"
     owner_only = False
 
     def __init__(self, coordinator, device, field: str) -> None:
@@ -347,7 +360,7 @@ class MyQPinLockoutChoice(_DeviceOption, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         if option not in self.options:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         options = self.coordinator.options
         await self._run(
             options.set_lockout(self.device, attempts=int(option))
@@ -359,7 +372,6 @@ class MyQPinLockoutChoice(_DeviceOption, SelectEntity):
 class MyQCalibrateLock(_DeviceOption, ButtonEntity):
     """Has a Wi-Fi lock find which way its bolt turns. The bolt moves: off by default."""
 
-    _attr_icon = "mdi:lock-reset"
     _attr_entity_registry_enabled_default = False
     owner_only = False
 

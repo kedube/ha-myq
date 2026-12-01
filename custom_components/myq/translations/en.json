@@ -16,11 +16,18 @@
           "browser": "Sign in on MyQ's page in your browser instead. Email and password aren't needed and aren't sent."
         }
       },
+      "mfa_method": {
+        "title": "MyQ verification",
+        "description": "Choose how MyQ sends your verification code.",
+        "data": {
+          "response": "Verification method"
+        }
+      },
       "mfa": {
         "title": "MyQ verification",
-        "description": "{instruction}",
+        "description": "Enter the verification code MyQ sent you.",
         "data": {
-          "response": "Verification response"
+          "response": "Verification code"
         }
       },
       "browser": {

@@ -24,7 +24,7 @@ from .api.smart_secure import SNOOZE_HOURS as SMART_SECURE_SNOOZE
 from .api.validation import validate_session
 from .const import DOMAIN
 from .device_registry import find_device
-from .exceptions import translated
+from .exceptions import invalid
 
 _DEVICE: dict[vol.Marker, Any] = {vol.Required("device_id"): cv.string}
 
@@ -209,7 +209,7 @@ def _read_pin(config_dir: str, filename: str) -> str:
 def _loaded_entry(hass: HomeAssistant, entry_id: str):
     entry = hass.config_entries.async_get_entry(entry_id)
     if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-        raise translated("entry_not_loaded")
+        raise invalid("entry_not_loaded")
     return entry
 
 
@@ -236,7 +236,7 @@ def _device_target(hass: HomeAssistant, device_id: str):
                     if target is not None:
                         candidates[(entry_id, key)] = (coordinator, target)
     if len(candidates) != 1:
-        raise translated("device_not_found")
+        raise invalid("device_not_found")
     return next(iter(candidates.values()))
 
 

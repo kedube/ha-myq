@@ -120,6 +120,18 @@ def test_wifi_lock_gateway_uses_camera_connectivity_when_reported(state, online)
     assert lock(**state).online is online
 
 
+async def test_wifi_lock_gateway_camera_online_sensor_reports_off(hass, entry):
+    """The gateway is offline while its camera is, so its sensor must say off, not
+    become unavailable, for automations that wait for the camera to go offline."""
+    await load(hass, entry, lock(camera_online=False))
+    states = [
+        state
+        for state in hass.states.async_all("binary_sensor")
+        if state.attributes.get("device_class") == "connectivity" and "camera" in state.entity_id
+    ]
+    assert [state.state for state in states] == ["off"]
+
+
 async def test_statistics_classes_and_enum_values(hass, entry, door_payload):
     door = make(
         door_payload,
@@ -259,6 +271,7 @@ async def test_camera_status_sensors_firmware_and_mac(hass, entry, camera_device
     firmware = hass.states.get("update.test_camera_firmware")
     assert firmware.attributes["installed_version"] == "2.0.1"
     assert firmware.attributes["latest_version"] == "2.1.0"
+    assert firmware.attributes["in_progress"] is False
     # Cameras use the update domain's MDI icon rather than the brand image.
     assert "entity_picture" not in firmware.attributes
     device = registry_device(
@@ -266,6 +279,17 @@ async def test_camera_status_sensors_firmware_and_mac(hass, entry, camera_device
     )
     assert device.sw_version == "2.0.1"
     assert ("mac", "aa:bb:cc:00:11:22") in device.connections
+    # An update under way, such as one started in the MyQ app, shows as installing.
+    coordinator = entry.runtime_data
+    installing = {
+        **camera_details,
+        "status": {**camera_details["status"], "upgradeInProgress": True},
+    }
+    coordinator.async_set_updated_data(
+        replace(coordinator.data, cameras={camera_device.key: installing})
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("update.test_camera_firmware").attributes["in_progress"] is True
 
 
 # --- Camera settings ---------------------------------------------------------------------

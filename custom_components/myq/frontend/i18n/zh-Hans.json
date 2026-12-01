@@ -46,8 +46,7 @@
     "door_view": "显示车库门",
     "customize": "自定义",
     "details": "详情",
-    "light_on": "灯已开启",
-    "vacation": "度假模式",
+    "remotes_disabled": "遥控器已禁用",
     "fault": "故障 {codes}",
     "battery": "备用电池",
     "command_failed": "{name} 未接受该命令。",
@@ -56,8 +55,7 @@
     "check_failed": "无法检查{name}：{error}",
     "activity": "最近活动",
     "no_activity": "过去 7 天没有变化",
-    "by": "由{name}触发",
-    "via": "通过{source}"
+    "by": "由{name}触发"
   },
   "camera": {
     "live": "实时",

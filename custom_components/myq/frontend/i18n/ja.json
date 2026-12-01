@@ -1,0 +1,166 @@
+{
+  "panel": {
+    "loading": "ガレージを読み込んでいます…",
+    "error": "ガレージパネルを読み込めませんでした。",
+    "retry": "再試行",
+    "empty_title": "ガレージドアはまだありません",
+    "empty_text": "MyQ で検出されたガレージドアとカメラは、ここに自動的に表示されます。",
+    "open_settings": "MyQ の設定を開く",
+    "menu": "サイドバーを表示",
+    "settings": "パネルの設定",
+    "cameras": "カメラ",
+    "compact": "コンパクト表示"
+  },
+  "summary": {
+    "all_closed": "すべてのドアが閉まっています",
+    "open": {
+      "other": "{count} か所のドアが開いています"
+    },
+    "moving": {
+      "other": "{count} か所のドアが動作中です"
+    },
+    "unavailable": {
+      "other": "{count} か所のドアが利用できません"
+    },
+    "unknown": {
+      "other": "{count} か所のドアの位置が不明です"
+    },
+    "last_change": "{name} · {state}（{time}）",
+    "left_open": "{name} が {duration}開いたままです",
+    "close_all": "すべて閉じる",
+    "confirm_close_all": "もう一度タップしてすべて閉じる"
+  },
+  "account": {
+    "connecting": "MyQ に接続しています…",
+    "retrying": "現在 MyQ に接続できません。Home Assistant は再試行を続けます。",
+    "error": "MyQ アカウントの確認が必要です。"
+  },
+  "door": {
+    "open": "開く",
+    "close": "閉じる",
+    "confirm": "タップして確認",
+    "changed": "状態変化：{time}",
+    "open_for": "開いてから {duration}",
+    "partly_open": "一部開いています",
+    "camera": "カメラを表示",
+    "door_view": "ドアを表示",
+    "customize": "カスタマイズ",
+    "details": "詳細",
+    "remotes_disabled": "リモコン無効",
+    "fault": "故障 {codes}",
+    "battery": "バックアップバッテリー",
+    "command_failed": "{name} はコマンドを受け付けませんでした。",
+    "check": "今すぐ確認",
+    "checked": "たった今確認しました",
+    "check_failed": "{name} を確認できませんでした：{error}",
+    "activity": "最近のアクティビティ",
+    "no_activity": "過去 7 日間に変化はありません",
+    "by": "{name} による操作"
+  },
+  "camera": {
+    "live": "ライブ",
+    "stop_live": "静止画",
+    "expand": "カメラを開く",
+    "unavailable": "カメラを利用できません",
+    "updated": "更新：{time}",
+    "loading": "画像を読み込んでいます…",
+    "live_failed": "ライブ映像を再生できませんでした。静止画を表示しています。",
+    "talk": "長押しで話す",
+    "talk_failed": "カメラを通して話せませんでした。",
+    "microphone_blocked": "話すには、このサイトにマイクの使用を許可してください。",
+    "microphone_unavailable": "話すには、Home Assistant を HTTPS で開く必要があります。"
+  },
+  "card": {
+    "name": "MyQ ガレージドア",
+    "description": "ガレージドアの操作、状態、カメラを表示します。",
+    "entity": "ガレージドア",
+    "compact": "コンパクトレイアウト",
+    "choose": "MyQ ガレージドアを選択してください。",
+    "not_found": "MyQ ガレージドアが見つかりません：{entity}",
+    "error": "ガレージドアを読み込めませんでした。"
+  },
+  "customize": {
+    "title": "{name} をカスタマイズ",
+    "preview": "プレビュー",
+    "preview_closed": "閉",
+    "preview_open": "開",
+    "preview_light": "ライト",
+    "size": "サイズ",
+    "style": "スタイル",
+    "color": "色",
+    "painted": "塗装",
+    "wood": "木目調",
+    "custom_color": "カスタムカラー",
+    "windows": "窓",
+    "glass": "ガラス",
+    "hardware": "装飾用ハンドルとヒンジ",
+    "trim": "枠の色",
+    "apply_all": "この外観をすべてのドアに使用",
+    "apply_all_help": "サイズはドアごとに維持されます。",
+    "reset": "リセット",
+    "cancel": "キャンセル",
+    "save": "保存",
+    "close": "閉じる",
+    "saved": "ドアの外観を保存しました",
+    "save_failed": "外観を保存できませんでした：{error}"
+  },
+  "settings": {
+    "confirm": "開閉の前に確認する",
+    "confirm_help": "ドアは 2 回目のタップで初めて動くため、誤って操作されることはありません。",
+    "open_warning": "開いたままのドアを強調表示",
+    "open_warning_help": "この時間より長く開いているドアは琥珀色の枠で囲まれ、概要に名前が表示されます。",
+    "off": "オフ",
+    "order": "ドアの順序",
+    "move_up": "{name} を上へ移動",
+    "move_down": "{name} を下へ移動",
+    "sidebar_help": "サイドバーのタイトルとアイコン、およびパネルを表示できるユーザーは、MyQ 統合のオプションで設定します。",
+    "done": "完了"
+  },
+  "width": {
+    "single": "1 台用",
+    "double": "2 台用"
+  },
+  "style": {
+    "traditional": "レイズドパネル",
+    "long_panel": "ロングパネル",
+    "shaker": "シェーカー",
+    "carriage": "キャリッジハウス",
+    "farmhouse": "ファームハウス",
+    "modern": "フラット",
+    "plank": "板張り",
+    "glass": "全面ガラス"
+  },
+  "windows": {
+    "none": "なし",
+    "plain": "シンプル",
+    "grid": "格子",
+    "arched": "アーチ",
+    "side": "片側"
+  },
+  "glass": {
+    "tinted": "スモーク",
+    "clear": "透明",
+    "frosted": "すりガラス"
+  },
+  "color": {
+    "white": "ホワイト",
+    "almond": "アーモンド",
+    "sandstone": "サンドストーン",
+    "clay": "クレイ",
+    "gray": "グレー",
+    "charcoal": "チャコール",
+    "black": "ブラック",
+    "brown": "ブラウン",
+    "bronze": "ブロンズ",
+    "green": "ハンターグリーン",
+    "navy": "ネイビー",
+    "red": "バーンレッド",
+    "aluminum": "アルミ",
+    "light_oak": "ライトオーク",
+    "cedar": "シダー",
+    "walnut": "ウォールナット",
+    "mahogany": "マホガニー",
+    "espresso": "エスプレッソ",
+    "driftwood": "ドリフトウッド"
+  }
+}

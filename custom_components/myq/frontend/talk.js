@@ -67,6 +67,8 @@ export class TendTalk {
     this._generation = 0;
     this._unsubscribe = null;
     this._settle = null;
+    // Counts close(): a microphone granted after the talk was closed is given back.
+    this._closes = 0;
   }
 
   /** Open the microphone and its processing once; later presses reuse them. */
@@ -79,11 +81,22 @@ export class TendTalk {
   }
 
   async _prepare() {
+    const closes = this._closes;
     const microphone = await openMicrophone();
     let context;
     try {
+      // Closed while the browser asked for the microphone: nothing may keep it open.
+      if (closes !== this._closes) {
+        stopTracks(microphone);
+        return;
+      }
       context = new AudioContext();
       await context.audioWorklet.addModule(new URL("./talk-worklet.js", import.meta.url).href);
+      if (closes !== this._closes) {
+        stopTracks(microphone);
+        context.close().catch(() => {});
+        return;
+      }
       const node = new AudioWorkletNode(context, "myq-talk");
       node.port.onmessage = (event) => this._send(event.data);
       context.createMediaStreamSource(microphone).connect(node);
@@ -172,8 +185,9 @@ export class TendTalk {
     if (unsubscribe) Promise.resolve().then(unsubscribe).catch(() => {});
   }
 
-  /** Stop talking and close the microphone. */
+  /** Stop talking and close the microphone, also one still being opened. */
   close() {
+    this._closes++;
     this.stop();
     this._node?.disconnect();
     this._context?.close().catch(() => {});

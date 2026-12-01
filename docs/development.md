@@ -73,6 +73,9 @@ Tests use synthetic MyQ responses and local HTTP, TLS, UDP and WebRTC peers.
 `tests/test_tend_end_to_end.py` runs a TC camera's live video from a simulated
 Tend service and camera through Home Assistant's stream worker.
 
+Every action in `.github/workflows/` is pinned to a commit, with its release in a
+comment; update them by editing the commit and the comment together.
+
 On GitHub, the Validate workflow runs HACS, hassfest and the current-HA suite
 on every push, nightly and before a release. For the minimum version in
 `hacs.json` and that current release, it also checks dependency resolution under
@@ -182,13 +185,18 @@ Live video takes one of two paths in `camera.py`:
   the last one's ended. go2rtc and
   the stream worker both read the stream. The source owns the
   camera session, shares it among readers, and closes it 15 seconds after the
-  last one leaves. A session that delivers no record within
-  `FIRST_VIDEO_SECONDS` is closed and a new one started while its readers stay
-  subscribed, once in a row; they have been sent nothing yet, as a reader's
-  stream begins at a keyframe. A session whose camera stops after streaming for
-  `RENEW_AFTER_SECONDS` is replaced the same way, each reader restarting at the
-  new session's first keyframe. A live view's session also holds the camera's audio
-  connection, which the speaker's talkback shares.
+  last one leaves. `LegacyTendSession.start` returns once the camera's first
+  video has arrived, so readers waiting for a start are subscribed while it
+  runs and get that first keyframe. `_open` tries a start once more at once
+  when it lost the camera service (`SignalingFailed`) or reached the camera
+  without any video (`NoVideo`). A session that ends with a `CannotConnect`
+  other than `CameraWakeFailed` after streaming for `RENEW_AFTER_SECONDS` is
+  replaced while its readers stay subscribed, each restarting at the new
+  session's first keyframe. `MyQTendCamera` remembers the video mode that last
+  brought a camera's video for `MODE_MEMORY_SECONDS` and hands it to the next
+  session as `preferred_mode`, which `_modes` tries first. A live view's
+  session also holds the camera's audio connection, which the speaker's
+  talkback shares.
 - Talking from a browser to a TC camera runs over Home Assistant's websocket
   (`live_talk.py`). A `myq/camera/talk` subscription names the camera's Speaker,
   which opens a talk (`MyQCameraSpeaker.async_start_live_talk`). Its `ready`
@@ -229,7 +237,12 @@ Live video takes one of two paths in `camera.py`:
   never pause it, and it starts even when a view opened first (Frigate's, from
   startup). A view's audio connection opens alongside its video, as the app's
   do: video requests take `request_lock` and audio requests
-  `audio_request_lock`, so one of each may be out at once. All of a view's
+  `audio_request_lock`, so one of each may be out at once. A view has no socket
+  of its own: everything it sends, siren and preset commands included
+  (`_send_native`), goes over the connection. Every Tend socket sets TCP
+  keepalive and, on Linux, `TCP_USER_TIMEOUT` (`_end_when_silent`), so a
+  connection whose far end went away without a reset fails within about 95
+  seconds; the connection's failure is a `SignalingFailed`. All of a view's
   commands carry one `CorrelationID`, made as the app's (`LOG-` and 28 letters
   or digits). Stopping Home Assistant unloads no entries, so a stop listener in
   `async_setup_entry` ends every source's live video, then closes the monitor,
@@ -243,7 +256,24 @@ Live video takes one of two paths in `camera.py`:
   (`recent_attempts`).
 - **WebRTC cameras** (`MyQCamera`) answer Home Assistant's WebRTC offers
   themselves: `LiveSession` opens the KVS session with an aiortc peer and relays
-  it to up to four browser peers.
+  it to up to four browser peers. An offer that arrives while another viewer's
+  session starts or closes waits for it (`JOIN_WAIT_SECONDS`), then joins or
+  starts; closing its viewer meanwhile cancels the wait (`_live_waits`).
+
+Changes go through `MyQCoordinator.execute`. A change to a camera's settings
+passes `camera=` with the camera's device key: that camera's cached details are
+dropped and it alone is read again afterwards (`_refresh_camera`), or the
+account when it cannot be read alone; other changes poll the account. A refusal
+(`CommandRejected`, `AccessDenied`) drops the cached account roles and the
+remembered read refusals, and polls everything. In a full poll, each optional
+read loop stops at a rate limit or a `ServiceTimeout` (a request that got no
+answer within the network timeout), recording that error for its remaining items
+while keeping what they have cached; an item whose read timed out goes last in
+the next poll (`_slow_last`). A read the service refused (`api.errors.refused`:
+not a timeout, rate limit or session failure) is not sent again for
+`REFUSED_RETRY` seconds, or until its cache is dropped. Input errors in actions
+raise `ServiceValidationError` (`exceptions.invalid`); entity and action icons
+are in `icons.json`.
 
 ## Ground rules
 

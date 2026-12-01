@@ -4,7 +4,7 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from functools import partial
@@ -34,12 +34,15 @@ from .api.climate import Thermostats
 from .api.device_options import DeviceOptions, has_location
 from .api.errors import (
     AccessDenied,
+    ApplicationVerificationError,
     AuthenticationError,
     CommandRejected,
     MyQError,
     ProtocolError,
     RateLimited,
+    ServiceTimeout,
     SessionRenewalFailed,
+    refused,
 )
 from .api.garage import GarageSettings, can_configure_garage
 from .api.history import History, HistoryEvent, parse_time
@@ -81,8 +84,9 @@ DEFAULT_TRACK_SECONDS = 60  # Garage door openers, lamps and other devices.
 LOCK_TRACK_SECONDS = 30
 TRACK_SECONDS = {"virtualgaragedooropener": 90, "gate": 120, "commercialdooropener": 120}
 # The app reads roles, alert rules and camera details only when a screen opens, not on
-# a timer. HA re-reads them at these intervals, and sooner after any of its own writes.
-ACCESS_TTL = 1800  # Roles gate entity availability only; every write re-reads them.
+# a timer. HA re-reads them at these intervals, and sooner after its own writes to them.
+# Roles gate entity availability only; a command MyQ refuses has them read again.
+ACCESS_TTL = 1800
 ACCESSORY_TTL = 300  # Only while an accessory battery sensor is enabled (off by default).
 ALERTS_TTL = 1800
 # Camera locations and Smart Secure: read on their screens in the app; HA re-reads them
@@ -96,9 +100,15 @@ CAMERA_PUSH_COOLDOWN = 60
 # on every poll; a failed device read fetches it again.
 ACCOUNTS_TTL = 6 * 3600
 MISSING_POLLS_BEFORE_REMOVAL = 3
-# A door clip can be uploaded some minutes after the door moved; until then its history
-# entry is looked for again on each poll.
-DOOR_CLIP_SETTLE = 600
+# An optional read the service refused (api.errors.refused: not a timeout, a rate limit
+# or a session failure) is not sent again for this long, unless what it reads changes;
+# its error stays reported. A refusal that keeps coming back then costs a request every
+# few minutes, not one every poll.
+REFUSED_RETRY = 300
+# Renewing the session refused for app verification (401.122) this many polls in a row
+# needs a new sign-in, which can supply a fresh App Check proof: re-authentication starts.
+# One refusal may pass, so the integration does not stop polling for it.
+VERIFICATION_REFUSALS_BEFORE_REAUTH = 3
 # Errors that prove MyQ did not act on a command: refused, unauthorized, rate limited
 # (an HTTP 429, or a request held back locally during a cooldown) or never sent.
 NOT_EXECUTED = (CommandRejected, AccessDenied, SessionRenewalFailed, RateLimited)
@@ -216,7 +226,19 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self.video_sources: dict[str, Any] = {}
         # Device key -> its Speaker's recent talks from a microphone (live_talk.TalkStats).
         self.talk_stats: dict[str, Any] = {}
-        self._tracked_accessories: set[str] = set()
+        # Devices whose accessories' batteries are polled: those with an enabled battery
+        # sensor, which registers as it is added (follow_accessories), and at startup those
+        # the registry says will have one, until their sensors register.
+        self._accessory_followers: dict[str, int] = {}
+        # Polls in a row whose session renewal MyQ refused for app verification, and the
+        # last refusal: the token manager hands one refusal to every request for a while.
+        self._verification_refusals = 0
+        self._verification_refusal: ApplicationVerificationError | None = None
+        # Optional reads refused lately: (kind, key) -> when, and the error's name.
+        self._refused: dict[tuple[str, str], tuple[float, str]] = {}
+        # Optional reads whose last attempt timed out: read after the others (_slow_last).
+        self._timed_out: set[tuple[str, str]] = set()
+        self._registered_accessories: set[str] = set()
         self._accessory_cache: dict[str, tuple[float, tuple[Accessory, ...]]] = {}
         self._access_cache: tuple[float, dict[str, AccountAccess]] | None = None
         self.status_monitor = CameraStatusMonitor(client, self._status_changed, self._status_error)
@@ -229,6 +251,8 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self._status_started = False
         self._live_owners: set[object] = set()
         self._known_aliases: dict[str, str] = {}
+        # Accounts whose cameras the last good AccountAccess read allowed to be viewed.
+        self._viewable_accounts: set[str] = set()
         self._camera_refreshers: dict[str, Debouncer] = {}
         self._tracking: dict[str, _Tracked] = {}
         self._settle_unsub: Callable[[], None] | None = None
@@ -237,7 +261,12 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self._camera_read_at: dict[str, float] = {}
         # When each camera was last read successfully; unlike the above, never cleared.
         self._camera_ok_at: dict[str, float] = {}
-        # Counts cache invalidations, so a read that began before one is not kept.
+        # When the read whose details are kept began: an older read finishing later
+        # (a status push's, a poll's) must not replace them.
+        self._camera_started: dict[str, float] = {}
+        # Counts changes made to each camera, so a read that began before one is kept
+        # for now but not cached; and the same for the roles (AccountAccess) cache.
+        self._camera_changes: dict[str, int] = {}
         self._cache_generation = 0
         # Camera details a status push read while a poll was running: device key -> details.
         self._pushed: dict[str, dict[str, Any]] = {}
@@ -289,19 +318,31 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self._adjust_poll_rate(snapshot)
         return snapshot
 
-    def _auth_failed(self, err: AuthenticationError) -> ConfigEntryAuthFailed:
+    def _auth_failed(self, err: MyQError) -> ConfigEntryAuthFailed:
         self.status_monitor.update_aliases(set())
         return ConfigEntryAuthFailed(**translation(err))
 
     async def _cloud[T](self, read: Awaitable[T]) -> T:
         try:
-            return await read
+            result = await read
         except AuthenticationError as err:
             raise self._auth_failed(err) from err
+        except ApplicationVerificationError as err:
+            # The same refusal, handed on to requests made soon after it, is counted once.
+            if err is not self._verification_refusal:
+                self._verification_refusal = err
+                self._verification_refusals += 1
+            if self._verification_refusals >= VERIFICATION_REFUSALS_BEFORE_REAUTH:
+                self._verification_refusals = 0
+                raise self._auth_failed(err) from err
+            raise UpdateFailed(**translation(err)) from err
         except RateLimited as err:
             raise UpdateFailed(retry_after=err.retry_after, **translation(err)) from err
         except MyQError as err:
             raise UpdateFailed(**translation(err)) from err
+        self._verification_refusals = 0
+        self._verification_refusal = None
+        return result
 
     def _tracked_accounts(self) -> list[str]:
         if self.data is None:
@@ -354,55 +395,80 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             self._accounts_read_at = time.monotonic()
         previous = self.data.cameras if self.data is not None else {}
         snapshot = Snapshot(devices)
+        now = time.monotonic()
+        self._refused = {
+            key: refused
+            for key, refused in self._refused.items()
+            if now - refused[0] < REFUSED_RETRY
+        }
         await self._read_account_access(snapshot)
-        garage_limited = False
-        for device in snapshot.devices.values():
+        # Each loop below reads one MyQ service. Once it limits the rate (429) or does not
+        # answer in time, the loop's other reads would fare the same: they wait for the
+        # next poll, instead of each waiting out the network timeout. What is cached is
+        # still shown, and a read that timed out goes last next time (_slow_last).
+        garage_skip: str | None = None
+        openers = [
+            device
+            for device in snapshot.devices.values()
             # The app shows opener settings to the owner only; others cost no reads.
-            if not can_configure_garage(device, snapshot.account_access.get(device.account_id)):
-                continue
-            if garage_limited:
-                snapshot.garage_errors[device.key] = "RateLimited"
-                continue
-            try:
-                settings = await self.garage.read(device)
-                if settings:
-                    snapshot.garage_settings[device.key] = settings
-            except AuthenticationError as err:
-                raise self._auth_failed(err) from err
-            except RateLimited:
-                # Optional settings must not discard newly discovered device state.
-                # Client/transport preserve this origin's Retry-After deadline.
-                garage_limited = True
-                snapshot.garage_errors[device.key] = "RateLimited"
-            except MyQError as err:
-                snapshot.garage_errors[device.key] = type(err).__name__
+            if can_configure_garage(device, snapshot.account_access.get(device.account_id))
+        ]
+        for device in self._slow_last("garage", openers, lambda device: device.key):
+            if garage_skip is None:
+                try:
+                    settings = await self.garage.read(device)
+                except AuthenticationError as err:
+                    raise self._auth_failed(err) from err
+                except (RateLimited, ServiceTimeout) as err:
+                    # Optional settings must not discard newly discovered device state.
+                    # Client/transport preserve this origin's Retry-After deadline.
+                    garage_skip = self._read_failed("garage", device.key, err)
+                except MyQError as err:
+                    # Refused settings are remembered by GarageSettings itself.
+                    snapshot.garage_errors[device.key] = type(err).__name__
+                    continue
+                else:
+                    self._read_ok("garage", device.key)
+                    if settings:
+                        snapshot.garage_settings[device.key] = settings
+                    continue
+            snapshot.garage_errors[device.key] = garage_skip
+            if settings := self.garage.cached(device):
+                snapshot.garage_settings[device.key] = settings
         if self.cameras_enabled:
-            camera_limited = False
-            for device in snapshot.devices.values():
-                if not device.is_camera or not device.online:
-                    continue
-                if camera_limited:
-                    self._camera_read_failed(snapshot, previous, device.key, "RateLimited")
-                    continue
+            camera_skip: str | None = None
+            cameras = [
+                device for device in snapshot.devices.values() if device.is_camera and device.online
+            ]
+            for device in self._slow_last("camera", cameras, lambda device: device.key):
                 read_at = self._camera_read_at.get(device.key, -math.inf)
                 if device.key in previous and time.monotonic() - read_at < CAMERA_TTL:
                     snapshot.cameras[device.key] = previous[device.key]
                     continue
+                if (error := camera_skip or self._refused_lately("camera", device.key)) is not None:
+                    self._camera_read_failed(snapshot, previous, device.key, error)
+                    continue
                 try:
-                    generation = self._cache_generation
+                    changes = self._camera_changes.get(device.key, 0)
+                    started = time.monotonic()
                     snapshot.cameras[device.key] = await self.video.details(device)
-                    self._pushed.pop(device.key, None)
+                    self._read_ok("camera", device.key)
                     self._camera_ok_at[device.key] = time.monotonic()
-                    # Read while a command was changing things: use it, but read again.
-                    if generation == self._cache_generation:
+                    # A status push read that began later and has finished is newer: it
+                    # stays in _pushed and replaces this one below.
+                    if self._camera_started.get(device.key, -math.inf) < started:
+                        self._camera_started[device.key] = started
+                        self._pushed.pop(device.key, None)
+                    # Read while a command was changing the camera: use it, but read again.
+                    if changes == self._camera_changes.get(device.key, 0):
                         self._camera_read_at[device.key] = self._camera_ok_at[device.key]
                 except AuthenticationError as err:
                     raise self._auth_failed(err) from err
-                except RateLimited:
-                    camera_limited = True
-                    self._camera_read_failed(snapshot, previous, device.key, "RateLimited")
                 except MyQError as err:
-                    self._camera_read_failed(snapshot, previous, device.key, type(err).__name__)
+                    error = self._read_failed("camera", device.key, err)
+                    self._camera_read_failed(snapshot, previous, device.key, error)
+                    if isinstance(err, (RateLimited, ServiceTimeout)):
+                        camera_skip = error
         await self._read_accessories(snapshot)
         await self._read_history(snapshot)
         await self._read_alerts(snapshot)
@@ -410,6 +476,40 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         self._update_status_aliases(snapshot)
         self._prune_devices(snapshot)
         return snapshot
+
+    def _refused_lately(self, kind: str, key: str) -> str | None:
+        """The error of a read refused within REFUSED_RETRY, which is not sent again."""
+        refused = self._refused.get((kind, key))
+        return refused[1] if refused is not None else None
+
+    def _read_failed(self, kind: str, key: str, err: MyQError) -> str:
+        """Remember a refusal (REFUSED_RETRY) or a timeout (_slow_last); returns its name.
+
+        Any other failure (a rate limit, a dropped connection, a session failure) is
+        simply tried again at the next poll.
+        """
+        name = type(err).__name__
+        if isinstance(err, ServiceTimeout):
+            self._timed_out.add((kind, key))
+        elif refused(err):
+            self._refused[(kind, key)] = time.monotonic(), name
+        return name
+
+    def _read_ok(self, kind: str, key: str) -> None:
+        self._timed_out.discard((kind, key))
+        self._refused.pop((kind, key), None)
+
+    def _forget_refusal(self, kind: str, key: str) -> None:
+        """What a refused read asks for changed: it is sent again at the next poll."""
+        self._refused.pop((kind, key), None)
+
+    def _slow_last[T](self, kind: str, items: Iterable[T], key: Callable[[T], str]) -> list[T]:
+        """The items in order, with those whose last read timed out moved to the end.
+
+        A timeout stops a loop's reads for the poll, so one read that keeps timing out
+        would otherwise hold back every read after it, poll after poll.
+        """
+        return sorted(items, key=lambda item: (kind, key(item)) in self._timed_out)
 
     def _camera_read_failed(
         self, snapshot: Snapshot, previous: dict[str, dict[str, Any]], key: str, error: str
@@ -447,7 +547,9 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         snapshot.account_access = access
 
     async def _read_accessories(self, snapshot: Snapshot) -> None:
-        for key in self._tracked_accessories & snapshot.devices.keys():
+        skip: str | None = None
+        keys = sorted(self._tracked_accessories & snapshot.devices.keys())
+        for key in self._slow_last("accessories", keys, str):
             device = snapshot.devices[key]
             access = snapshot.account_access.get(device.account_id)
             # The Remotes & Keypads screen is the owner's (y80/o).
@@ -458,15 +560,21 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             if cached is not None and time.monotonic() - cached[0] < ACCESSORY_TTL:
                 snapshot.accessories[key] = cached[1]
                 continue
+            if (error := skip or self._refused_lately("accessories", key)) is not None:
+                snapshot.accessory_errors[key] = error
+                continue
             try:
                 items = await self.management.accessories(device)
+                self._read_ok("accessories", key)
                 self._accessory_cache[key] = time.monotonic(), items
                 snapshot.accessories[key] = items
             except AuthenticationError as err:
                 raise self._auth_failed(err) from err
             except MyQError as err:
                 self._accessory_cache.pop(key, None)
-                snapshot.accessory_errors[key] = type(err).__name__
+                error = snapshot.accessory_errors[key] = self._read_failed("accessories", key, err)
+                if isinstance(err, (RateLimited, ServiceTimeout)):
+                    skip = error
         for key in self._accessory_cache.keys() - snapshot.devices.keys():
             self._accessory_cache.pop(key, None)
 
@@ -481,20 +589,26 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
     async def _read_history(self, snapshot: Snapshot) -> None:
         """One history page per account, only while a history event entity is enabled."""
         followed = self._history_devices & snapshot.devices.keys()
-        for account_id, devices in self._optional_accounts(snapshot, "history").items():
+        accounts = self._optional_accounts(snapshot, "history")
+        for account_id in self._slow_last("history", accounts, str):
+            devices = accounts[account_id]
             wanted = [device for device in devices if device.key in followed]
             if not wanted:
+                continue
+            if (refused := self._refused_lately("history", account_id)) is not None:
+                snapshot.history_errors[account_id] = refused
                 continue
             try:
                 page = await self.history.read(account_id, [device.serial for device in wanted])
             except AuthenticationError as err:
                 raise self._auth_failed(err) from err
-            except RateLimited:
-                snapshot.history_errors[account_id] = "RateLimited"
+            except (RateLimited, ServiceTimeout) as err:
+                snapshot.history_errors[account_id] = self._read_failed("history", account_id, err)
                 return
             except MyQError as err:
-                snapshot.history_errors[account_id] = type(err).__name__
+                snapshot.history_errors[account_id] = self._read_failed("history", account_id, err)
                 continue
+            self._read_ok("history", account_id)
             for device in wanted:
                 snapshot.history[device.key] = tuple(
                     event for event in page.events if event.device_serial == device.serial
@@ -541,26 +655,17 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         return links
 
     async def _link_door_clips(self, snapshot: Snapshot, doors: list[Device]) -> bool:
-        """One clip read per followed opener with a camera. False stops on a rate limit."""
+        """One clip read per followed opener with a camera, when its door history changes.
+
+        The event entity reads a link once, as it fires an entry on first sight, so a
+        clip uploaded after that is not looked for again. False stops on a rate limit.
+        """
         for door in doors:
             events = snapshot.history.get(door.key, ())
             moves = [event for event in events if event.device_event in {"open", "closed"}]
             ids = tuple(event.id for event in moves)
             cached = self._clip_links.get(door.key)
-            # The same door events as last time: read again only while a clip may
-            # still be on its way for a recent one that has none yet.
-            if (
-                cached is not None
-                and cached[0] == ids
-                and (
-                    all(event.id in cached[1] for event in moves)
-                    or all(
-                        (dt_util.utcnow() - event.timestamp).total_seconds() > DOOR_CLIP_SETTLE
-                        for event in moves
-                        if event.id not in cached[1]
-                    )
-                )
-            ):
+            if cached is not None and cached[0] == ids:
                 snapshot.history_clips.update(cached[1])
                 continue
             try:
@@ -579,22 +684,27 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         accounts = self._optional_accounts(snapshot, "alerts")
         for account_id in self._alerts_cache.keys() - accounts.keys():
             self._alerts_cache.pop(account_id, None)
-        for account_id, devices in accounts.items():
+        for account_id in self._slow_last("alerts", accounts, str):
+            devices = accounts[account_id]
             cached = self._alerts_cache.get(account_id)
             if cached is not None and time.monotonic() - cached[0] < ALERTS_TTL:
                 rules = cached[1]
+            elif (refused := self._refused_lately("alerts", account_id)) is not None:
+                snapshot.alert_errors[account_id] = refused
+                continue
             else:
                 try:
                     rules = await self.alerts.rules(account_id)
                 except AuthenticationError as err:
                     raise self._auth_failed(err) from err
-                except RateLimited:
-                    snapshot.alert_errors[account_id] = "RateLimited"
+                except (RateLimited, ServiceTimeout) as err:
+                    snapshot.alert_errors[account_id] = self._read_failed("alerts", account_id, err)
                     return
                 except MyQError as err:
                     self._alerts_cache.pop(account_id, None)
-                    snapshot.alert_errors[account_id] = type(err).__name__
+                    snapshot.alert_errors[account_id] = self._read_failed("alerts", account_id, err)
                     continue
+                self._read_ok("alerts", account_id)
                 self._alerts_cache[account_id] = time.monotonic(), rules
             for device in devices:
                 found = tuple(rule for rule in rules if rule.serial == device.serial)
@@ -622,47 +732,52 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             self._location_cache.pop(key, None)
         for account_id in self._smart_secure_cache.keys() - set(accounts):
             self._smart_secure_cache.pop(account_id, None)
-        limited = False
-        for device in cameras:
+        # Each kind is read from its own service: one that limits the rate or does not
+        # answer in time holds back only the rest of its own kind until the next poll.
+        skip: str | None = None
+        for device in self._slow_last("location", cameras, lambda device: device.key):
             cached = self._location_cache.get(device.key)
             if cached is not None and now - cached[0] < OPTIONS_TTL:
                 snapshot.camera_locations[device.key] = cached[1]
                 continue
-            if limited:
-                snapshot.option_errors[device.key] = "RateLimited"
+            if (error := skip or self._refused_lately("location", device.key)) is not None:
+                snapshot.option_errors[device.key] = error
                 continue
             try:
                 location = await self.options.camera_location(device)
             except AuthenticationError as err:
                 raise self._auth_failed(err) from err
-            except RateLimited:
-                limited = True
-                snapshot.option_errors[device.key] = "RateLimited"
-                continue
             except MyQError as err:
-                snapshot.option_errors[device.key] = type(err).__name__
+                error = snapshot.option_errors[device.key] = self._read_failed(
+                    "location", device.key, err
+                )
+                if isinstance(err, (RateLimited, ServiceTimeout)):
+                    skip = error
                 continue
+            self._read_ok("location", device.key)
             self._location_cache[device.key] = now, location
             snapshot.camera_locations[device.key] = location
-        for account_id in accounts:
+        skip = None
+        for account_id in self._slow_last("smart_secure", accounts, str):
             cached_secure = self._smart_secure_cache.get(account_id)
             if cached_secure is not None and now - cached_secure[0] < OPTIONS_TTL:
                 snapshot.smart_secure[account_id] = cached_secure[1]
                 continue
-            if limited:
-                snapshot.option_errors[account_id] = "RateLimited"
+            if (error := skip or self._refused_lately("smart_secure", account_id)) is not None:
+                snapshot.option_errors[account_id] = error
                 continue
             try:
                 configurations = await self.smart_secure.configurations(account_id)
             except AuthenticationError as err:
                 raise self._auth_failed(err) from err
-            except RateLimited:
-                limited = True
-                snapshot.option_errors[account_id] = "RateLimited"
-                continue
             except MyQError as err:
-                snapshot.option_errors[account_id] = type(err).__name__
+                error = snapshot.option_errors[account_id] = self._read_failed(
+                    "smart_secure", account_id, err
+                )
+                if isinstance(err, (RateLimited, ServiceTimeout)):
+                    skip = error
                 continue
+            self._read_ok("smart_secure", account_id)
             self._smart_secure_cache[account_id] = now, configurations
             snapshot.smart_secure[account_id] = configurations
         speakers = [
@@ -674,25 +789,27 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         ]
         for key in self._voices_cache.keys() - {device.key for device in speakers}:
             self._voices_cache.pop(key, None)
-        for device in speakers:
+        skip = None
+        for device in self._slow_last("voices", speakers, lambda device: device.key):
             cached_voices = self._voices_cache.get(device.key)
             if cached_voices is not None and now - cached_voices[0] < OPTIONS_TTL:
                 snapshot.voices[device.key] = cached_voices[1]
                 continue
-            if limited:
-                snapshot.option_errors[device.key] = "RateLimited"
+            if (error := skip or self._refused_lately("voices", device.key)) is not None:
+                snapshot.option_errors[device.key] = error
                 continue
             try:
                 voices = await self.camera_settings.voices(device)
             except AuthenticationError as err:
                 raise self._auth_failed(err) from err
-            except RateLimited:
-                limited = True
-                snapshot.option_errors[device.key] = "RateLimited"
-                continue
             except MyQError as err:
-                snapshot.option_errors[device.key] = type(err).__name__
+                error = snapshot.option_errors[device.key] = self._read_failed(
+                    "voices", device.key, err
+                )
+                if isinstance(err, (RateLimited, ServiceTimeout)):
+                    skip = error
                 continue
+            self._read_ok("voices", device.key)
             self._voices_cache[device.key] = now, voices
             snapshot.voices[device.key] = voices
 
@@ -703,6 +820,7 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             finally:
                 # Before execute() refreshes, so the refresh reads it again.
                 self._location_cache.pop(device.key, None)
+                self._forget_refusal("location", device.key)
 
         await self.execute(operation())
 
@@ -714,6 +832,7 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
                 return await change
             finally:
                 self._smart_secure_cache.pop(account_id, None)
+                self._forget_refusal("smart_secure", account_id)
 
         return await self.execute(operation())
 
@@ -843,11 +962,21 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
                 self._known_aliases[key] = _alias(details.get("alias"))
             except ProtocolError:
                 self._known_aliases.pop(key, None)
+        viewable = {
+            account
+            for account, access in snapshot.account_access.items()
+            if access.allows("devices", "View")
+        }
+        if snapshot.account_access_error is None:
+            self._viewable_accounts = viewable
+        else:
+            # Without AccountAccess only owned accounts are known. A shared account's
+            # cameras keep the connection, which can carry their live video.
+            viewable |= self._viewable_accounts
         aliases = {
             alias
             for key, alias in self._known_aliases.items()
-            if (access := snapshot.account_access.get(snapshot.devices[key].account_id)) is not None
-            and access.allows("devices", "View")
+            if snapshot.devices[key].account_id in viewable
         }
         # With TC cameras, the connection signs in as their video needs and carries it.
         self.status_monitor.set_legacy_video(
@@ -882,25 +1011,33 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             )
         refresher.async_schedule_call()
 
-    async def _refresh_camera(self, key: str) -> None:
+    async def _refresh_camera(self, key: str) -> bool:
+        """Read one camera's details again; False when they could not be read."""
         device = self.data.devices.get(key) if self.data is not None else None
         if device is None or not device.is_camera or not device.online or not self.cameras_enabled:
-            return
+            return False
+        changes, started = self._camera_changes.get(key, 0), time.monotonic()
         try:
             details = await self.video.details(device)
-            self._camera_read_at[key] = self._camera_ok_at[key] = time.monotonic()
-            self._pushed[key] = details
         except AuthenticationError:
             self.status_monitor.update_aliases(set())
             self.config_entry.async_start_reauth(self.hass)
-            return
+            return False
         except MyQError as err:
             # Supplemental only; the next full poll records camera errors.
             _LOGGER.debug("Camera status refresh failed (%s)", type(err).__name__)
-            return
+            return False
+        self._read_ok("camera", key)
+        self._camera_ok_at[key] = time.monotonic()
+        if self._camera_started.get(key, -math.inf) > started:
+            return True  # A read that began after this one has already been kept.
+        self._camera_started[key] = started
+        if changes == self._camera_changes.get(key, 0):
+            self._camera_read_at[key] = self._camera_ok_at[key]
+        self._pushed[key] = details
         current = self.data
         if current is None or key not in current.devices:
-            return
+            return True
         snapshot = replace(
             current,
             cameras={**current.cameras, key: details},
@@ -911,6 +1048,7 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         # so a chatty camera could keep door and lock states from ever refreshing.
         self.data = snapshot
         self.async_update_listeners()
+        return True
 
     @callback
     def _stop_camera_refreshes(self) -> None:
@@ -974,30 +1112,74 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         if self._status_started and not self._live_owners:
             await self.status_monitor.resume()
 
+    @property
+    def _tracked_accessories(self) -> set[str]:
+        return self._registered_accessories | self._accessory_followers.keys()
+
     @callback
     def track_registered_accessories(self) -> None:
-        """Resume accessory battery polling for sensors still enabled in the registry."""
+        """Resume accessory battery polling for sensors still enabled in the registry.
+
+        Those sensors are made only once the accessories have been read, so the first
+        poll reads them; from then on the sensors themselves decide (follow_accessories).
+        """
         registry = er.async_get(self.hass)
         for entity in er.async_entries_for_config_entry(registry, self.config_entry.entry_id):
             key, marker, rest = entity.unique_id.partition(":accessory_")
             if marker and rest.endswith("_battery") and entity.disabled_by is None:
-                self._tracked_accessories.add(key)
+                self._registered_accessories.add(key)
+
+    @callback
+    def follow_accessories(self, key: str, enabled: bool) -> None:
+        """Called by accessory battery sensors as they are added and removed."""
+        self._registered_accessories.discard(key)
+        count = self._accessory_followers.get(key, 0) + (1 if enabled else -1)
+        if count > 0:
+            self._accessory_followers[key] = count
+        else:
+            self._accessory_followers.pop(key, None)
 
     async def async_refresh_accessories(self, device: Device) -> tuple[Accessory, ...]:
+        """Read a device's accessories once (the get_accessories action).
+
+        They are shown at once, so their battery sensors (off by default) are made; they
+        are polled only while one of those sensors is enabled.
+        """
         await self.management.require_access(device.account_id, "devices", "View", owner=True)
         items = await self.management.accessories(device)
-        self._tracked_accessories.add(device.key)
+        self._read_ok("accessories", device.key)
         self._accessory_cache[device.key] = time.monotonic(), items
+        current = self.data
+        if current is not None and device.key in current.devices:
+            self.data = replace(
+                current,
+                accessories={**current.accessories, device.key: items},
+                accessory_errors={
+                    key: error
+                    for key, error in current.accessory_errors.items()
+                    if key != device.key
+                },
+            )
+            self.async_update_listeners()
         return items
 
     def invalidate_accessories(self, device: Device) -> None:
         self._accessory_cache.pop(device.key, None)
+        self._forget_refusal("accessories", device.key)
 
     @callback
-    def _invalidate(self) -> None:
+    def _camera_changed(self, key: str) -> None:
+        """A change was made to this camera: its next read is fresh, not cached."""
+        self._camera_changes[key] = self._camera_changes.get(key, 0) + 1
+        self._camera_read_at.pop(key, None)
+        self._forget_refusal("camera", key)
+
+    @callback
+    def _forget_access(self) -> None:
+        """Roles may have changed: read them again, and every read they refused."""
         self._cache_generation += 1
         self._access_cache = None
-        self._camera_read_at.clear()
+        self._refused.clear()
 
     async def query(self, operation: Awaitable[Any]) -> Any:
         """Run a cloud operation that changes nothing this integration polls.
@@ -1021,22 +1203,26 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
         *,
         expect: tuple[str, str] | None = None,
         settle: float | None = None,
+        camera: str | None = None,
     ) -> Any:
         """Run one cloud operation; expect=(device key, target state) follows a command.
 
         settle re-reads once after that many seconds instead of straight away, for
-        devices whose readback lags an accepted change.
+        devices whose readback lags an accepted change. camera names the camera (device
+        key) whose settings the operation changes: only it is read again, not the
+        account's devices.
         """
-        # A command result, or a rejection, can follow a permission change, and a camera
-        # setting change shows only in fresh camera details.
-        self._invalidate()
+        # A camera setting change shows only in fresh camera details.
+        if camera is not None:
+            self._camera_changed(camera)
         try:
             try:
                 result = await operation
             finally:
-                # A poll that ran while the command was in progress (a camera can take
-                # 15 seconds to wake) cached what it read before the change.
-                self._invalidate()
+                # A poll that ran while the change was in progress (a camera can take
+                # 15 seconds to wake) cached what it read before it.
+                if camera is not None:
+                    self._camera_changed(camera)
         except AuthenticationError as err:
             # Raised only when MyQ ended the session at the token endpoint; a 401 on
             # the command itself was already renewed and resent once by the client.
@@ -1044,18 +1230,29 @@ class MyQCoordinator(DataUpdateCoordinator[Snapshot]):
             self.config_entry.async_start_reauth(self.hass)
             raise myq_error(err) from err
         except MyQError as err:
+            # A refusal can follow a change of role: read the roles again, straight away.
+            roles = isinstance(err, (CommandRejected, AccessDenied))
+            if roles:
+                self._forget_access()
             # A timeout is not proof of failure. Refresh state, never repeat a command.
             if expect and not isinstance(err, NOT_EXECUTED):
                 self.track(*expect)  # The command may still have been accepted.
-            await self.async_request_refresh()
+            await self._refresh_after(camera, roles=roles)
             raise myq_error(err) from err
         if expect:
             self.track(*expect)
         if settle:
             self._refresh_later(settle)
         else:
-            await self.async_request_refresh()
+            await self._refresh_after(camera)
         return result
+
+    async def _refresh_after(self, camera: str | None, *, roles: bool = False) -> None:
+        """Read again after a command: only its camera when it names one, unless the
+        roles are to be read again too, or the camera could not be read on its own."""
+        if camera is not None and not roles and await self._refresh_camera(camera):
+            return
+        await self.async_request_refresh()
 
     @callback
     def _refresh_later(self, delay: float) -> None:

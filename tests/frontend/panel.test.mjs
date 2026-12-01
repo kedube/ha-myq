@@ -61,3 +61,34 @@ test("the summary keeps a door left open through a failed poll", async () => {
   await flush();
   assert.equal(subtitle(), before);
 });
+
+test("a state change elsewhere in Home Assistant does not redraw the summary", async () => {
+  const shown = hass("closed", "closed");
+  panel.hass = shown;
+  await flush();
+  let summaries = 0;
+  let toolbars = 0;
+  const { _renderSummary: summary, _renderToolbar: toolbar } = panel;
+  panel._renderSummary = (...args) => {
+    summaries++;
+    return summary.apply(panel, args);
+  };
+  panel._renderToolbar = (...args) => {
+    toolbars++;
+    return toolbar.apply(panel, args);
+  };
+  try {
+    // A light somewhere else changed: the doors' states are the very same objects.
+    panel.hass = { ...shown, states: { ...shown.states, "light.kitchen": { entity_id: "light.kitchen", state: "on" } } };
+    await flush();
+    assert.equal(summaries, 0);
+    assert.equal(toolbars, 0);
+    panel.hass = hass("open", "closed");
+    await flush();
+    assert.equal(summaries, 1);
+    assert.equal(title(), "1 door is open");
+  } finally {
+    delete panel._renderSummary;
+    delete panel._renderToolbar;
+  }
+});

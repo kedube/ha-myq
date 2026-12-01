@@ -18,7 +18,13 @@ from curl_cffi.requests.exceptions import RequestException
 from .android_tls import ANDROID_EXTRA_FP, ANDROID_HTTP2, ANDROID_JA3
 from .backoff import ServiceBackoff
 from .const import HOSTED_USER_AGENT, MAX_RESPONSE, TIMEOUT
-from .errors import BrowserVerificationRequired, CannotConnect, ProtocolError, RateLimited
+from .errors import (
+    BrowserVerificationRequired,
+    CannotConnect,
+    ProtocolError,
+    RateLimited,
+    ServiceTimeout,
+)
 from .http import Response, is_browser_challenge, retry_seconds
 from .native import browser_header, uses_native_profile
 
@@ -186,7 +192,8 @@ class CurlHttp:
                 ),
             }
             # libcurl errors may contain URLs, cookies, and form values.
-            raise CannotConnect(
+            kind = ServiceTimeout if error.code == CurlECode.OPERATION_TIMEDOUT else CannotConnect
+            raise kind(
                 messages.get(error.code, f"MyQ connection failed (curl code {int(error.code)})")
             ) from None
         if oversized:

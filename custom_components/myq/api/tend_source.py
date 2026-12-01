@@ -28,7 +28,7 @@ from typing import Any, Protocol
 
 from aiohttp import web
 
-from .errors import CannotConnect, MyQError, SignalingFailed
+from .errors import CameraWakeFailed, CannotConnect, MyQError, NoVideo, SignalingFailed
 from .live_audio import CODEC_NAMES, LiveAudio
 from .mpegts import CLOCK, TsMuxer
 
@@ -48,17 +48,12 @@ WRITE_TIMEOUT = 30
 # A session that has given its readers no keyframe after this long is ended and says
 # why. Shorter than the 30 seconds Home Assistant's stream worker waits for data.
 KEYFRAME_SECONDS = 25
-# A session that has sent no video at all after this long is replaced at once while
-# its readers wait on, once in a row (_replace): a camera's first session sometimes
-# gets none, and the next one does.
-FIRST_VIDEO_SECONDS = 8
-NO_VIDEO = "The camera sent no video"
-# A session whose camera stops sending after streaming at least this long is replaced
-# at once while its readers wait on, each restarting at the new session's first
-# keyframe: some cameras end a live stream after several minutes and take the next
-# request straight away. A session that stops sooner ends as any other.
+# A session that ends by losing the camera or the camera service after streaming at
+# least this long is replaced at once while its readers wait on, each restarting at
+# the new session's first keyframe: some cameras end a live stream after several
+# minutes and take the next request straight away. A session that ends sooner, or is
+# refused (a denial, a kick-out, a camera that cannot be woken), ends as any other.
 RENEW_AFTER_SECONDS = 60
-CAMERA_STOPPED = "Tend camera stopped sending video"
 # A gap at least this long between two records of one session is kept for diagnostics:
 # players saw the picture stand still while the session stayed open.
 PAUSE_SECONDS = 2.0
@@ -234,9 +229,8 @@ class TendSource:
         self._shutdown: asyncio.Task | None = None
         self._closed = False
         self._retry_at = 0.0
-        # Set by the session's first record; whether the open session replaced one.
+        # Set by the session's first record.
         self._video_came = asyncio.Event()
-        self._replaced = False
         # Diagnostics: counts and the integration's own error text only.
         self.sessions = 0
         self.sessions_renewed = 0  # Replaced while their readers waited, the camera stopped.
@@ -401,6 +395,27 @@ class TendSource:
         """
         if self.first_reader_at is None:
             self.first_reader_at = _now()
+        while True:
+            # Subscribed while the start runs: a start ends with the camera's first
+            # video, so its keyframe reaches the readers that waited for it.
+            reader = _Reader()
+            self._readers.add(reader)
+            try:
+                await self._await_session()
+            except BaseException:
+                # A session it waited for that has opened closes when idle.
+                self._unsubscribe(reader)
+                raise
+            if not reader.ended:
+                break
+            # The session it waited for ended before this reader resumed.
+            self._readers.discard(reader)
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
+        return reader
+
+    async def _await_session(self) -> None:
         while self._session is None:
             if self._closed:
                 raise CannotConnect("The camera stream is closed")
@@ -417,12 +432,6 @@ class TendSource:
                 if task is not None and task.cancelling():
                     raise  # This reader went away.
                 raise CannotConnect("The camera stream was stopped") from None
-        if self._idle is not None:
-            self._idle.cancel()
-            self._idle = None
-        reader = _Reader()
-        self._readers.add(reader)
-        return reader
 
     async def _begin(self) -> None:
         """Open the camera session and take ownership of it, or record why not."""
@@ -436,6 +445,13 @@ class TendSource:
                 self._video_came.clear()
                 self._asked, self.start_seconds, self.first_video_after = asked, None, None
                 self._video_pts, self._picture_sliced = None, False
+                # From before the start: it ends with the camera's first video.
+                self._counts_at_open = (
+                    self.records,
+                    self.keyframes,
+                    self.unplayable_keyframes,
+                    self.video_pauses,
+                )
                 try:
                     async with asyncio.timeout(START_TIMEOUT):
                         # Awaited directly: a cancellation lands inside the opener,
@@ -460,12 +476,6 @@ class TendSource:
                 self._session = session
                 self._opened = time.monotonic()
                 self.start_seconds = round(self._opened - asked, 1)
-                self._counts_at_open = (
-                    self.records,
-                    self.keyframes,
-                    self.unplayable_keyframes,
-                    self.video_pauses,
-                )
                 self._watch = asyncio.create_task(self._watch_session(session))
                 if not self._readers:
                     # Whoever asked has left; keep it for their retry, briefly.
@@ -479,16 +489,17 @@ class TendSource:
         self._retry_at = time.monotonic() + RETRY_SECONDS
 
     async def _open(self) -> VideoSession:
-        """Open the camera session, once more at once if the camera service dropped it.
+        """Open the camera session, once more at once if the first start fell through.
 
         A start that lost its connection to Tend's camera service, or timed out on it,
-        usually works when tried again straight away, so players are not turned away
-        for the first one.
+        usually works when tried again straight away, as does one whose camera was
+        reached but sent no video (a camera's first session sometimes gets none), so
+        players are not turned away for the first one.
         """
         self._attempt_at = time.monotonic()
         try:
             return await self._open_session(self._record, self._audio_frame)
-        except SignalingFailed as error:
+        except (SignalingFailed, NoVideo) as error:
             self._note_start_failure(str(error), retried=True)
         self._attempt_at = time.monotonic()
         return await self._open_session(self._record, self._audio_frame)
@@ -657,30 +668,15 @@ class TendSource:
         self.recent_video_pauses = [pause, *self.recent_video_pauses][:RECENT_PAUSES]
 
     async def _watch_session(self, session: VideoSession) -> None:
-        """End every reader when the camera session ends, or never becomes playable.
-
-        A session that sends no video at all is first replaced, unless it is itself a
-        replacement (_replace).
-        """
-        before = self.keyframes
-        replaceable, self._replaced = not self._replaced, False
+        """End every reader when the camera session ends, or never becomes playable."""
+        # Counted from before the start, which ended with the camera's first video.
+        before = self._counts_at_open[1]
         loop = asyncio.get_running_loop()
         deadline = loop.time() + KEYFRAME_SECONDS
         ended = asyncio.ensure_future(session.wait_closed())
         message = None
+        renewable = False
         try:
-            if replaceable:
-                came = asyncio.ensure_future(self._video_came.wait())
-                try:
-                    await asyncio.wait(
-                        {ended, came},
-                        timeout=FIRST_VIDEO_SECONDS,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                finally:
-                    came.cancel()
-                if not ended.done() and self._readers and not self._video_came.is_set():
-                    message = NO_VIDEO
             while message is None and not ended.done():
                 if self.keyframes != before:
                     await asyncio.wait({ended})
@@ -697,13 +693,16 @@ class TendSource:
                     message = "The camera session ended"
                 except MyQError as error:
                     message = str(error)
+                    # Lost, not refused: the camera stopped sending, its video or the
+                    # camera service dropped. A denial or failed wake-up would recur.
+                    renewable = isinstance(error, CannotConnect) and not isinstance(
+                        error, CameraWakeFailed
+                    )
         finally:
             if not ended.done():
                 ended.cancel()
-        if message == NO_VIDEO:
-            await self._replace(session, message)
-        elif (
-            message == CAMERA_STOPPED
+        if (
+            renewable
             and self._readers
             and self._video_came.is_set()
             and time.monotonic() - self._opened >= RENEW_AFTER_SECONDS
@@ -723,22 +722,18 @@ class TendSource:
     async def _replace(self, session: VideoSession, reason: str) -> None:
         """Swap a session for a new one, while its readers wait on.
 
-        Readers of a session that sent no video have been sent nothing yet, as a
-        reader's stream begins at a keyframe, so the new session is simply where their
-        stream comes from. Those of a session whose camera stopped each restart at the
-        new session's first keyframe (RENEW_AFTER_SECONDS). The new start is in place
-        before the old session closes: a player arriving meanwhile joins it.
+        Each reader restarts at the new session's first keyframe (RENEW_AFTER_SECONDS).
+        The new start is in place before the old session closes: a player arriving
+        meanwhile joins it.
         """
         async with self._session_lock:
             if self._session is not session or self._closed:
                 return
             _LOGGER.debug("Camera session replaced: %s", reason)
-            if reason != NO_VIDEO:
-                self.sessions_renewed += 1
-                self._renewing_from = self._last_video_at
-                for reader in self._readers:
-                    reader.started = False
-            self._replaced = True
+            self.sessions_renewed += 1
+            self._renewing_from = self._last_video_at
+            for reader in self._readers:
+                reader.started = False
             start = self._start = asyncio.ensure_future(self._begin())
             start.add_done_callback(self._replacement_done)
             await self._close_session(reason, watcher=True, keep_readers=True)
@@ -746,7 +741,6 @@ class TendSource:
     def _replacement_done(self, start: asyncio.Future[None]) -> None:
         """A replacement that could not start ends the readers left waiting for it."""
         if start.cancelled() or start.exception() is not None:
-            self._replaced = False
             self._renewing_from = None
             for reader in self._readers:
                 reader.end()

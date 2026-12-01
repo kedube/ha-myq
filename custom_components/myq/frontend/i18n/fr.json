@@ -50,8 +50,7 @@
     "door_view": "Afficher la porte",
     "customize": "Personnaliser",
     "details": "Détails",
-    "light_on": "Éclairage allumé",
-    "vacation": "Mode vacances",
+    "remotes_disabled": "Télécommandes désactivées",
     "fault": "Défaut {codes}",
     "battery": "Batterie de secours",
     "command_failed": "{name} n'a pas accepté la commande.",
@@ -60,8 +59,7 @@
     "check_failed": "Impossible de vérifier {name} : {error}",
     "activity": "Activité récente",
     "no_activity": "Aucun changement ces 7 derniers jours",
-    "by": "par {name}",
-    "via": "via {source}"
+    "by": "par {name}"
   },
   "camera": {
     "live": "En direct",

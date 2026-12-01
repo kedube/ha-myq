@@ -50,8 +50,7 @@
     "door_view": "Vis port",
     "customize": "Tilpas",
     "details": "Detaljer",
-    "light_on": "Lys tændt",
-    "vacation": "Ferietilstand",
+    "remotes_disabled": "Fjernbetjeninger slået fra",
     "fault": "Fejl {codes}",
     "battery": "Backupbatteri",
     "command_failed": "{name} accepterede ikke kommandoen.",
@@ -60,8 +59,7 @@
     "check_failed": "{name} kunne ikke tjekkes: {error}",
     "activity": "Seneste aktivitet",
     "no_activity": "Ingen ændringer de seneste 7 dage",
-    "by": "af {name}",
-    "via": "via {source}"
+    "by": "af {name}"
   },
   "camera": {
     "live": "Livebillede",

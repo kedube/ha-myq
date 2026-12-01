@@ -16,11 +16,18 @@
           "browser": "Melde dich stattdessen auf der Seite von MyQ in deinem Browser an. E-Mail und Passwort werden nicht benötigt und nicht gesendet."
         }
       },
+      "mfa_method": {
+        "title": "MyQ-Verifizierung",
+        "description": "Wähle, wie MyQ dir den Bestätigungscode senden soll.",
+        "data": {
+          "response": "Bestätigungsmethode"
+        }
+      },
       "mfa": {
         "title": "MyQ-Verifizierung",
-        "description": "{instruction}",
+        "description": "Gib den Bestätigungscode ein, den MyQ dir gesendet hat.",
         "data": {
-          "response": "Verifizierungsantwort"
+          "response": "Bestätigungscode"
         }
       },
       "browser": {

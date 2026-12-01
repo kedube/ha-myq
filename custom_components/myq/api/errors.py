@@ -13,12 +13,20 @@ class CannotConnect(MyQError):
     """Network failure."""
 
 
+class ServiceTimeout(CannotConnect):
+    """A MyQ service did not answer within the network timeout."""
+
+
 class SignalingFailed(CannotConnect):
     """The connection to Tend's camera service broke or timed out while video started."""
 
 
 class CameraWakeFailed(CannotConnect):
     """Tend's video service could not wake the camera for live video or talkback."""
+
+
+class NoVideo(CannotConnect):
+    """A camera's video connection opened, but no video came over any way tried."""
 
 
 class AuthenticationError(MyQError):
@@ -165,3 +173,15 @@ class RateLimited(MyQError):
         # Set once a ServiceBackoff has recorded this 429, so the layers that both
         # see it (transport, then Client._send) do not count the same 429 twice.
         self.recorded = False
+
+
+def refused(error: MyQError) -> bool:
+    """Whether the service refused this request itself, so sending it again soon is futile.
+
+    A network failure, a rate limit and a session-level failure (a renewal the token
+    endpoint refused, app verification, sign-in) are not: they say nothing about the
+    request, and the next attempt may succeed.
+    """
+    return isinstance(error, (AccessDenied, ProtocolError, CommandRejected)) and not isinstance(
+        error, (ApplicationVerificationError, AppCheckError)
+    )

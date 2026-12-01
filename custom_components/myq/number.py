@@ -6,7 +6,7 @@ from homeassistant.const import EntityCategory
 from .camera_entities import camera_entities
 from .climate_entities import thermostat_number_entities
 from .entity import MyQEntity, discover_entities
-from .exceptions import translated
+from .exceptions import invalid
 from .garage_entities import garage_number_entities
 from .option_entities import option_number_entities
 
@@ -70,12 +70,13 @@ class MyQVolume(MyQEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         if not isinstance(value, (int, float)) or not float(value).is_integer():
-            raise translated("whole_number")
+            raise invalid("whole_number")
         await self.coordinator.execute(
             self.coordinator.video.setting(
                 self.device,
                 "spk",
                 "vol",
                 int(value),
-            )
+            ),
+            camera=self.device_key,
         )

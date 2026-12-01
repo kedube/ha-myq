@@ -346,6 +346,6 @@ if (!customElements.get("myq-door-card")) {
       return text("card.description");
     },
     preview: true,
-    documentationURL: "https://github.com/bvdcode/home-assistant-myq#dashboard-card",
+    documentationURL: "https://github.com/kedube/ha-myq#garage-panel-and-door-card",
   });
 }

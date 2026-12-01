@@ -16,11 +16,18 @@
           "browser": "改为在浏览器中登录 MyQ 页面。无需填写邮箱和密码，也不会发送它们。"
         }
       },
+      "mfa_method": {
+        "title": "MyQ 验证",
+        "description": "请选择 MyQ 发送验证码的方式。",
+        "data": {
+          "response": "验证方式"
+        }
+      },
       "mfa": {
         "title": "MyQ 验证",
-        "description": "{instruction}",
+        "description": "请输入 MyQ 发送给您的验证码。",
         "data": {
-          "response": "验证响应"
+          "response": "验证码"
         }
       },
       "browser": {

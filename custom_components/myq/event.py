@@ -29,7 +29,6 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 class MyQHistoryEvent(MyQEntity, EventEntity):
     _attr_translation_key = "activity"
-    _attr_icon = "mdi:history"
     _attr_event_types = [*DEVICE_EVENTS, "other"]
     _attr_entity_registry_enabled_default = False
 

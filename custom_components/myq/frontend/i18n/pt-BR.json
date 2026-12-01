@@ -50,8 +50,7 @@
     "door_view": "Mostrar portão",
     "customize": "Personalizar",
     "details": "Detalhes",
-    "light_on": "Luz acesa",
-    "vacation": "Modo férias",
+    "remotes_disabled": "Controles remotos desativados",
     "fault": "Falha {codes}",
     "battery": "Bateria reserva",
     "command_failed": "{name} não aceitou o comando.",
@@ -60,8 +59,7 @@
     "check_failed": "Não foi possível verificar {name}: {error}",
     "activity": "Atividade recente",
     "no_activity": "Nenhuma alteração nos últimos 7 dias",
-    "by": "por {name}",
-    "via": "via {source}"
+    "by": "por {name}"
   },
   "camera": {
     "live": "Ao vivo",

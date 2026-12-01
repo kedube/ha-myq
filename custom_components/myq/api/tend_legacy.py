@@ -35,6 +35,7 @@ from .errors import (
     CameraWakeFailed,
     CannotConnect,
     MyQError,
+    NoVideo,
     ProtocolError,
     SignalingFailed,
 )
@@ -146,17 +147,27 @@ def _camera_registration(
     return _registration(*_camera_row(inventory, destination, openers))
 
 
-def _modes(values: dict[str, str], key: bytes, channel: bool, skip: frozenset[int]) -> list[int]:
+def _modes(
+    values: dict[str, str],
+    key: bytes,
+    channel: bool,
+    skip: frozenset[int],
+    preferred: int | None = None,
+) -> list[int]:
     """The video modes to try, in order. The first UDP mode is tried twice: its first
     rendezvous can miss. Modes MyQ lists as failing for the camera are skipped, unless
-    that would leave none."""
+    that would leave none. A mode that brought the camera's video recently (preferred)
+    is tried first, then the others in their usual order."""
     direct = 9 if key else 8
     modes = [direct, direct]
     if values.get("RTP") == "1":
         modes.append(11 if values.get("RTP11") == "1" else 10)
     if channel:
         modes.append(CHANNEL_MODE)
-    return [mode for mode in modes if mode not in skip] or modes
+    modes = [mode for mode in modes if mode not in skip] or modes
+    if preferred in modes and modes[0] != preferred:
+        modes = [preferred, *(mode for mode in modes if mode != preferred)]
+    return modes
 
 
 def _answers(text: bytes, mode: int) -> bool:
@@ -371,7 +382,9 @@ class TendConnection(TendSession):
         except (AccessDenied, CameraWakeFailed) as error:
             self._fail(error)
         except (OSError, asyncio.IncompleteReadError, MyQError):
-            self._fail(CannotConnect("Tend camera signaling disconnected"))
+            # The camera service dropped: a start under way is tried again at once, and a
+            # view that had been streaming is renewed (tend_source).
+            self._fail(SignalingFailed("Tend camera signaling disconnected"))
 
     async def _keepalive(self) -> None:
         # Working clients send the first keepalive after one interval, not at once.
@@ -382,7 +395,7 @@ class TendConnection(TendSession):
         except asyncio.CancelledError:
             raise
         except (OSError, MyQError):
-            self._fail(CannotConnect("Tend camera signaling disconnected"))
+            self._fail(SignalingFailed("Tend camera signaling disconnected"))
 
     def _fail(self, failure: MyQError) -> None:
         super()._fail(failure)
@@ -442,6 +455,8 @@ class LegacyTendSession(TendSession):
         self._audio_heard: set[int] = set()
         # Modes MyQ lists as failing for this camera (enable_connection_mode_override).
         self.skip_modes: frozenset[int] = frozenset()
+        # The mode that last brought this camera's video, given by the view's owner.
+        self.preferred_mode: int | None = None
         # One trace ID for the whole view, as the app's: every mode tried, the audio
         # connection and the quality settings carry it.
         self._correlation = correlation_id()
@@ -506,6 +521,7 @@ class LegacyTendSession(TendSession):
             "camera_listed_by": self._listed_by,
             "video_mode": self._video_mode if self._media is not None else None,
             "modes_tried": list(self._tried),
+            "mode_preferred": self.preferred_mode,
             "mode_results": list(self._results),
             "camera_messages": self.camera_messages,
             "modes_skipped": sorted(self.skip_modes),
@@ -540,11 +556,16 @@ class LegacyTendSession(TendSession):
         return self.listen and self.audio_error is None and not self._audio_heard
 
     async def _command(self, command: str, *, correlation: str | None = None) -> None:
+        await self._send_native(self._device_alias, command, correlation=correlation)
+
+    async def _send_native(
+        self, device_alias: str, text: str, *, correlation: str | None = None
+    ) -> None:
+        # A view has no socket of its own: everything it sends, a siren or preset
+        # command too, goes over the account's connection.
         if self._connection is None or not self._connection.connected:
             raise CannotConnect("The camera connection is not open")
-        await self._connection.command(
-            command, device_alias=self._device_alias, correlation=correlation
-        )
+        await self._connection.command(text, device_alias=device_alias, correlation=correlation)
 
     def _video(self, record: bytes) -> None:
         self._video_seen.set()
@@ -716,8 +737,15 @@ class LegacyTendSession(TendSession):
         connection.attach(self)
 
     async def _start_video(self) -> None:
-        modes = _modes(self._row, self._key, self._video_channel is not None, self.skip_modes)
+        modes = _modes(
+            self._row,
+            self._key,
+            self._video_channel is not None,
+            self.skip_modes,
+            self.preferred_mode,
+        )
         failure: MyQError | None = None
+        no_video: MyQError | None = None
         missed = False
         for index, mode in enumerate(modes):
             if index and modes[index - 1] == mode:
@@ -761,11 +789,16 @@ class LegacyTendSession(TendSession):
             if seconds is not None:
                 await self._stop_media()
                 failure, missed = CannotConnect(f"No video came within {seconds:g} seconds"), False
+                no_video = failure
                 self._results.append(str(failure))
                 continue
             self._results.append("connected")
             break
         else:
+            if no_video is not None:
+                # The camera was reached but sent nothing: a fresh request often works,
+                # however the ways tried after it failed.
+                raise NoVideo(str(no_video))
             raise failure or CannotConnect("Tend legacy video had no video mode to try")
         if self._closed is not None and self._closed.done():
             await self.wait_closed()

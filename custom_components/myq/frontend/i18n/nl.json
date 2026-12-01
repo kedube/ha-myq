@@ -50,8 +50,7 @@
     "door_view": "Deur tonen",
     "customize": "Aanpassen",
     "details": "Details",
-    "light_on": "Licht aan",
-    "vacation": "Vakantiemodus",
+    "remotes_disabled": "Afstandsbedieningen uitgeschakeld",
     "fault": "Storing {codes}",
     "battery": "Noodstroomaccu",
     "command_failed": "{name} heeft de opdracht niet geaccepteerd.",
@@ -60,8 +59,7 @@
     "check_failed": "{name} kon niet worden gecontroleerd: {error}",
     "activity": "Recente activiteit",
     "no_activity": "Geen wijzigingen in de afgelopen 7 dagen",
-    "by": "door {name}",
-    "via": "via {source}"
+    "by": "door {name}"
   },
   "camera": {
     "live": "Livebeeld",

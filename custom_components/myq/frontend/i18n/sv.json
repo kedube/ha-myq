@@ -50,8 +50,7 @@
     "door_view": "Visa port",
     "customize": "Anpassa",
     "details": "Detaljer",
-    "light_on": "Belysning tänd",
-    "vacation": "Semesterläge",
+    "remotes_disabled": "Fjärrkontroller avstängda",
     "fault": "Fel {codes}",
     "battery": "Reservbatteri",
     "command_failed": "{name} tog inte emot kommandot.",
@@ -60,8 +59,7 @@
     "check_failed": "{name} kunde inte kontrolleras: {error}",
     "activity": "Senaste aktivitet",
     "no_activity": "Inga ändringar de senaste 7 dagarna",
-    "by": "av {name}",
-    "via": "via {source}"
+    "by": "av {name}"
   },
   "camera": {
     "live": "Livebild",

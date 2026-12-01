@@ -186,7 +186,7 @@ async def test_setting_change_survives_a_poll_during_the_command(hass, camera_se
         await landed.wait()
         details.return_value = new
 
-    command = hass.async_create_task(coordinator.execute(write_setting()))
+    command = hass.async_create_task(coordinator.execute(write_setting(), camera=key))
     await started.wait()
     coordinator._last_full = -math.inf
     await coordinator.async_refresh()  # The scheduled poll falls due meanwhile.

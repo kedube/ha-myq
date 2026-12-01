@@ -1,0 +1,1193 @@
+{
+  "title": "MyQ",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Připojit MyQ",
+        "description": "Zadejte svůj e-mail, heslo a ladicí token pro MyQ. Pokud MyQ požádá o ověřovací kód, budete o něj požádáni v dalším kroku. Heslo a ladicí token se neukládají.\n\nChcete-li se místo toho přihlásit na stránce MyQ v prohlížeči, zapněte **Přihlásit se v prohlížeči**. Pak je potřeba jen ladicí token.",
+        "data": {
+          "username": "E-mail",
+          "password": "Heslo",
+          "debug_token": "Ladicí token",
+          "browser": "Přihlásit se v prohlížeči"
+        },
+        "data_description": {
+          "debug_token": "Vložte hodnotu ladicího tokenu nebo jeho řádek či objekt JSON. Pokud pole ponecháte prázdné, použije se nainstalovaný soubor myq_app_check.json.",
+          "browser": "Přihlaste se místo toho na stránce MyQ ve svém prohlížeči. E-mail a heslo nejsou potřeba a neodesílají se."
+        }
+      },
+      "mfa_method": {
+        "title": "Ověření MyQ",
+        "description": "Vyberte, jak vám má MyQ poslat ověřovací kód.",
+        "data": {
+          "response": "Způsob ověření"
+        }
+      },
+      "mfa": {
+        "title": "Ověření MyQ",
+        "description": "Zadejte ověřovací kód, který vám MyQ poslalo.",
+        "data": {
+          "response": "Ověřovací kód"
+        }
+      },
+      "browser": {
+        "title": "Přihlásit se v prohlížeči",
+        "description": "1. [Otevřete přihlašovací stránku MyQ]({authorize_url}) v prohlížeči na počítači a přihlaste se. Na telefonu s aplikací MyQ se místo toho může otevřít aplikace.\n2. Po dokončení přihlášení se prohlížeč pokusí otevřít adresu začínající na `com.myqops://android`. Zkopírujte celou adresu a vložte ji níže.\n\nPokud se adresa nezobrazí, otevřete vývojářské nástroje prohlížeče (F12 v Chrome nebo Edge) a zkopírujte ji ze zprávy v konzoli, která začíná na `Failed to launch 'com.myqops://android?`. Odkaz funguje jen jednou a jeho platnost vyprší po 10 minutách.",
+        "data": {
+          "callback": "Adresa z prohlížeče"
+        },
+        "data_description": {
+          "callback": "Celá adresa com.myqops://android, nebo celá zpráva z konzole, která ji obsahuje."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Znovu připojit MyQ",
+        "description": "Relaci MyQ se nepodařilo obnovit. Přihlaste se znovu ke stejnému účtu. Heslo a ladicí token se neukládají.\n\nChcete-li se místo toho přihlásit na stránce MyQ v prohlížeči, zapněte **Přihlásit se v prohlížeči**. Pak je potřeba jen ladicí token.",
+        "data": {
+          "username": "E-mail",
+          "password": "Heslo",
+          "debug_token": "Ladicí token",
+          "browser": "Přihlásit se v prohlížeči"
+        },
+        "data_description": {
+          "debug_token": "Vložte hodnotu ladicího tokenu nebo jeho řádek či objekt JSON. Pokud pole ponecháte prázdné, použije se nainstalovaný soubor myq_app_check.json.",
+          "browser": "Přihlaste se místo toho na stránce MyQ ve svém prohlížeči. E-mail a heslo nejsou potřeba a neodesílají se."
+        }
+      },
+      "finish": {
+        "title": "Dokončit připojení MyQ",
+        "description": "Přihlášení proběhlo, ale zjištění účtu nebo zařízení se nezdařilo. Odesláním formuláře zjišťování zopakujete se stejnou relací."
+      }
+    },
+    "error": {
+      "invalid_auth": "MyQ odmítlo přihlašovací údaje nebo relaci. Zkontrolujte údaje k účtu, a pokud ověřovací relace vypršela, začněte znovu.",
+      "credentials_required": "Zadejte e-mail a heslo k MyQ, nebo zapněte „Přihlásit se v prohlížeči“.",
+      "invalid_code": "Ověření nebylo dokončeno. Zkontrolujte kód a zkuste to znovu.",
+      "cannot_connect": "Nepodařilo se připojit k MyQ. Zkuste to později.",
+      "access_denied": "MyQ tento požadavek zamítlo. Může být vyžadováno ověření aplikace nebo další oprávnění účtu.",
+      "app_verification": "MyQ odmítlo ověření aplikace (401.122).",
+      "unsupported_auth": "MyQ zobrazilo přihlašovací nebo ověřovací obrazovku, kterou tato integrace zatím nepodporuje. Viz poznámky k protokolu; může být potřeba token pro ověření aplikace nebo nový formulář MFA.",
+      "rate_limited": "MyQ omezilo počet požadavků. Než to zkusíte znovu, chvíli počkejte.",
+      "protocol_error": "MyQ vrátilo neočekávanou odpověď. Podívejte se do poznámek k protokolu integrace. Žádný účet nebyl přidán.",
+      "browser_verification": "MyQ vyžaduje ověření v prohlížeči, které tato integrace nedokáže dokončit.",
+      "browser_required": "MyQ zobrazilo kontrolu nebo obrazovku, kterou lze dokončit jen ve webovém prohlížeči. Dokončete přihlášení v prohlížeči.",
+      "invalid_callback": "Toto není adresa z přihlašovacího odkazu zobrazeného zde. Vložte celou adresu začínající na com.myqops://android.",
+      "browser_expired": "Platnost přihlašovacího odkazu vypršela. Otevřete nový odkaz a přihlaste se znovu.",
+      "browser_auth_failed": "MyQ toto přihlášení nepřijalo. Otevřete nový odkaz a přihlaste se znovu.",
+      "app_check_unavailable": "Ověření aplikace se nepodařilo získat z Firebase. Zkontrolujte připojení a registraci a zkuste to znovu.",
+      "app_check_expired": "Poskytovatel ověření aplikace vrátil token, jehož platnost brzy vyprší. Zkuste to znovu.",
+      "app_check_invalid": "Ladicí token, konfigurace ověření aplikace nebo vrácený token je neplatný.",
+      "app_check_integrity": "Firebase odmítl ladicí token nebo registraci aplikace.",
+      "app_check_not_configured": "Zadejte ladicí token, nebo nainstalujte soubor myq_app_check.json do konfiguračního adresáře Home Assistant.",
+      "app_check_config_unreadable": "Home Assistant nemůže přečíst soubor myq_app_check.json. Zkontrolujte jeho oprávnění v konfiguračním adresáři.",
+      "app_check_config_invalid": "Soubor myq_app_check.json je neplatný. Zkontrolujte konfiguraci registrace podle návodu k přihlášení."
+    },
+    "abort": {
+      "already_configured": "Tento účet MyQ je již nastaven.",
+      "reauth_successful": "MyQ bylo úspěšně znovu připojeno.",
+      "unique_id_mismatch": "Přihlaste se ke stejnému účtu MyQ jako u stávající integrace.",
+      "invalid_auth": "Tato relace MyQ byla odmítnuta. Přihlaste se znovu od začátku."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Možnosti MyQ",
+        "data": {
+          "poll_interval": "Interval dotazování (sekundy)",
+          "enable_cameras": "Povolit zjišťování kamer a obrázky z kamer",
+          "live_sound": "Zvuk v živém videu kamer TC",
+          "live_picture": "Obraz v živém videu kamer TC",
+          "panel_enabled": "Zobrazit panel garáže v postranním panelu",
+          "panel_title": "Název v postranním panelu",
+          "panel_icon": "Ikona v postranním panelu",
+          "panel_require_admin": "Panel mohou otevřít jen správci"
+        },
+        "data_description": {
+          "live_sound": "Když je vypnuto, živé video neotevírá zvukové spojení s kamerou. Reproduktor kamery funguje dál.",
+          "live_picture": "Co živé video požaduje po kameře TC. Platí jen po dobu relace: uložená nastavení kamery, která používá i aplikace MyQ, se nemění.",
+          "panel_enabled": "Garážová vrata a kamery tohoto účtu se do panelu přidají automaticky.",
+          "panel_title": "Při více účtech MyQ určuje název a ikonu panelu první účet, který panel zobrazuje.",
+          "panel_require_admin": "Vzhled vrat mohou měnit jen správci."
+        }
+      }
+    }
+  },
+  "selector": {
+    "schedule_feature": {
+      "options": {
+        "floodlight": "Reflektor",
+        "patrol_mode": "Režim hlídkování",
+        "privacy_mode": "Režim soukromí",
+        "voice_deter": "Hlasové odstrašení"
+      }
+    },
+    "weekday": {
+      "options": {
+        "monday": "Pondělí",
+        "tuesday": "Úterý",
+        "wednesday": "Středa",
+        "thursday": "Čtvrtek",
+        "friday": "Pátek",
+        "saturday": "Sobota",
+        "sunday": "Neděle"
+      }
+    },
+    "live_picture": {
+      "options": {
+        "app": "Řídit se nastavením automatického přizpůsobení kamery, stejně jako aplikace MyQ",
+        "adjust": "Vždy přizpůsobit modelu kamery a připojení",
+        "camera": "Ponechat vlastní nastavení kamery",
+        "fixed": "Kvalita 3 při 20 snímcích za sekundu (dřívější verze)"
+      }
+    },
+    "snooze_duration": {
+      "options": {
+        "two_hours": "2 hodiny",
+        "four_hours": "4 hodiny",
+        "until_morning": "Do zítřka 6:00"
+      }
+    },
+    "smart_secure_snooze": {
+      "options": {
+        "two_hours": "2 hodiny",
+        "four_hours": "4 hodiny"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Připojení"
+      },
+      "sensor_comm_error": {
+        "name": "Porucha komunikace senzoru vrat"
+      },
+      "dps_low_battery_mode": {
+        "name": "Slabá baterie senzoru vrat"
+      },
+      "monitor_only_mode": {
+        "name": "Pouze sledování"
+      },
+      "is_unattended_open_allowed": {
+        "name": "Vzdálené otevření povoleno"
+      },
+      "is_unattended_close_allowed": {
+        "name": "Vzdálené zavření povoleno"
+      },
+      "in_vacation_mode": {
+        "name": "Ovladače vypnuty"
+      },
+      "camera_online": {
+        "name": "Připojení kamery"
+      },
+      "low_battery": {
+        "name": "Slabá baterie"
+      },
+      "auto_relock_enabled": {
+        "name": "Automatické opětovné zamčení zapnuto"
+      },
+      "allow_auto_relock": {
+        "name": "Automatické opětovné zamčení k dispozici"
+      },
+      "is_managed": {
+        "name": "Spravováno přes MyQ"
+      },
+      "attached_work_light_error_present": {
+        "name": "Pracovní světlo není spárováno"
+      },
+      "failed_credential_lockout_active": {
+        "name": "Zablokování PIN"
+      },
+      "failed_credential_lockout_enabled": {
+        "name": "Ochrana zablokováním PIN"
+      },
+      "faults": {
+        "name": "Porucha"
+      },
+      "backup_battery_problem": {
+        "name": "Problém se záložní baterií"
+      },
+      "safety_sensors": {
+        "name": "Vyrovnání bezpečnostních senzorů"
+      },
+      "lock_calibration": {
+        "name": "Kalibrace zámku"
+      },
+      "lock_door": {
+        "name": "Dveře"
+      },
+      "camera_charging": {
+        "name": "Nabíjení"
+      }
+    },
+    "button": {
+      "left": {
+        "name": "Natočit doleva"
+      },
+      "right": {
+        "name": "Natočit doprava"
+      },
+      "up": {
+        "name": "Naklonit nahoru"
+      },
+      "down": {
+        "name": "Naklonit dolů"
+      },
+      "zoom_in": {
+        "name": "Přiblížit"
+      },
+      "zoom_out": {
+        "name": "Oddálit"
+      },
+      "stop": {
+        "name": "Zastavit pohyb kamery"
+      },
+      "siren_on": {
+        "name": "Spustit sirénu na 10 sekund"
+      },
+      "siren_off": {
+        "name": "Vypnout sirénu"
+      },
+      "talkback_on": {
+        "name": "Zapnout mikrofon na 30 sekund"
+      },
+      "talkback_off": {
+        "name": "Ztlumit mikrofon"
+      },
+      "go_to_position": {
+        "name": "Přejít na {position}"
+      },
+      "clear_pin_lockout": {
+        "name": "Zrušit zablokování PIN"
+      },
+      "calibrate_lock": {
+        "name": "Kalibrovat zámek"
+      }
+    },
+    "camera": {
+      "camera": {
+        "name": "Kamera"
+      }
+    },
+    "cover": {
+      "door": {
+        "state_attributes": {
+          "door_state": {
+            "name": "Stav vrat",
+            "state": {
+              "open": "Otevřeno",
+              "closed": "Zavřeno",
+              "opening": "Otevírání",
+              "closing": "Zavírání",
+              "stopped": "Zastaveno"
+            }
+          }
+        }
+      }
+    },
+    "event": {
+      "activity": {
+        "name": "Aktivita",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "open": "Otevřeno",
+              "closed": "Zavřeno",
+              "on": "Zapnuto",
+              "off": "Vypnuto",
+              "locked": "Zamčeno",
+              "unlocked": "Odemčeno",
+              "stopped": "Zastaveno",
+              "accessed": "Přístup",
+              "call_answered": "Hovor přijat",
+              "call_unanswered": "Hovor nepřijat",
+              "expired": "Platnost vypršela",
+              "attempted": "Pokus",
+              "assigned_remote": "Ovladač přiřazen",
+              "unassigned_remote": "Přiřazení ovladače zrušeno",
+              "failed_to_close": "Zavření se nezdařilo",
+              "failed_to_lock": "Zamčení se nezdařilo",
+              "other": "Jiné"
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "camera_light": {
+        "name": "Světlo kamery {number}"
+      }
+    },
+    "media_player": {
+      "speaker": {
+        "name": "Reproduktor"
+      }
+    },
+    "number": {
+      "speaker_volume": {
+        "name": "Hlasitost reproduktoru"
+      },
+      "time_to_close": {
+        "name": "Doba do zavření (0 = vypnuto)"
+      },
+      "motion_sensitivity": {
+        "name": "Citlivost na pohyb"
+      },
+      "siren_volume": {
+        "name": "Hlasitost sirény"
+      },
+      "temperature_alert_lower": {
+        "name": "Dolní mez teplotního upozornění"
+      },
+      "temperature_alert_upper": {
+        "name": "Horní mez teplotního upozornění"
+      },
+      "chime_volume": {
+        "name": "Hlasitost zvonku"
+      }
+    },
+    "select": {
+      "light_timer": {
+        "name": "Časovač světla pohonu",
+        "state": {
+          "90": "90 sekund",
+          "150": "150 sekund",
+          "210": "210 sekund",
+          "270": "270 sekund"
+        }
+      },
+      "auto_relock_delay": {
+        "name": "Prodleva automatického opětovného zamčení",
+        "state": {
+          "30": "30 sekund",
+          "60": "60 sekund",
+          "90": "90 sekund",
+          "120": "120 sekund",
+          "180": "180 sekund"
+        }
+      },
+      "automatic_lock_delay": {
+        "name": "Prodleva automatického zamčení",
+        "state": {
+          "off": "Vypnuto",
+          "30": "30 sekund",
+          "60": "60 sekund",
+          "90": "90 sekund",
+          "120": "120 sekund",
+          "180": "180 sekund"
+        }
+      },
+      "rotation": {
+        "name": "Orientace obrazu",
+        "state": {
+          "normal": "Normální",
+          "mirror": "Zrcadlený",
+          "mirror_flip": "Zrcadlený a převrácený",
+          "flip": "Převrácený"
+        }
+      },
+      "night_vision": {
+        "name": "Noční vidění",
+        "state": {
+          "off": "Vypnuto",
+          "on": "Zapnuto",
+          "auto": "Automaticky"
+        }
+      },
+      "power_saver": {
+        "name": "Úspora energie",
+        "state": {
+          "auto": "Automaticky",
+          "on": "Zapnuto",
+          "off": "Vypnuto"
+        }
+      },
+      "chime_type": {
+        "name": "Typ zvonku",
+        "state": {
+          "mechanical": "Mechanický",
+          "digital": "Digitální"
+        }
+      },
+      "temperature_unit": {
+        "name": "Jednotka teploty",
+        "state": {
+          "celsius": "Stupně Celsia",
+          "fahrenheit": "Stupně Fahrenheita"
+        }
+      },
+      "camera_location": {
+        "name": "Umístění",
+        "state": {
+          "inside_garage": "V garáži",
+          "front_door": "Vchodové dveře",
+          "back_door": "Zadní dveře",
+          "living_room": "Obývací pokoj",
+          "bedroom": "Ložnice",
+          "basement": "Sklep",
+          "other": "Jiné"
+        }
+      },
+      "voice_deterrent_voice": {
+        "name": "Hlas hlasového odstrašení"
+      },
+      "pin_lockout_attempts": {
+        "name": "Počet chybných zadání PIN"
+      },
+      "pin_lockout_duration": {
+        "name": "Doba zablokování po chybném PIN",
+        "state": {
+          "60": "1 minuta",
+          "120": "2 minuty",
+          "180": "3 minuty",
+          "240": "4 minuty",
+          "300": "5 minut",
+          "600": "10 minut",
+          "900": "15 minut",
+          "1800": "30 minut"
+        }
+      }
+    },
+    "sensor": {
+      "door_state": {
+        "name": "Stav vrat"
+      },
+      "battery_backup_state": {
+        "name": "Záložní baterie",
+        "state": {
+          "idle": "Nečinná",
+          "charging": "Nabíjí se",
+          "bad": "Vadná",
+          "disconnected": "Odpojená",
+          "none": "Žádná",
+          "unknown": "Neznámá"
+        }
+      },
+      "absolute_cycle_count": {
+        "name": "Cykly vrat"
+      },
+      "wifi_signal_strength": {
+        "name": "Signál Wi-Fi"
+      },
+      "battery_percentage": {
+        "name": "Baterie"
+      },
+      "lamp_state": {
+        "name": "Stav světla"
+      },
+      "offline_reason": {
+        "name": "Důvod stavu offline"
+      },
+      "lock_state": {
+        "name": "Stav zámku"
+      },
+      "bluetooth_connectability": {
+        "name": "Připojení zámku"
+      },
+      "auto_relock_time": {
+        "name": "Prodleva automatického opětovného zamčení"
+      },
+      "automatic_lock_state": {
+        "name": "Nastavení automatického zamčení"
+      },
+      "door_sensor_state": {
+        "name": "Nastavení senzoru dveří"
+      },
+      "door_sensor_calibration_status": {
+        "name": "Kalibrace senzoru dveří"
+      },
+      "orientation": {
+        "name": "Orientace zámku",
+        "state": {
+          "lefthand": "Levá",
+          "righthand": "Pravá",
+          "unknown": "Neznámá",
+          "calibrationfailure": "Kalibrace selhala"
+        }
+      },
+      "failed_credential_lockout_frequency": {
+        "name": "Pokusy do zablokování PIN"
+      },
+      "failed_credential_lockout_duration_seconds": {
+        "name": "Doba zablokování PIN"
+      },
+      "last_update": {
+        "name": "Poslední změna stavu"
+      },
+      "device_type": {
+        "name": "Typ zařízení"
+      },
+      "video_res": {
+        "name": "Rozlišení videa"
+      },
+      "video_fps": {
+        "name": "Snímková frekvence videa"
+      },
+      "video_quality": {
+        "name": "Kvalita videa"
+      },
+      "camera_battery": {
+        "name": "Baterie"
+      },
+      "camera_power_source": {
+        "name": "Zdroj napájení",
+        "state": {
+          "ac": "Síťové napájení",
+          "usb": "USB",
+          "battery": "Baterie",
+          "solar": "Solární panel",
+          "solar_battery": "Solární panel a baterie"
+        }
+      },
+      "camera_wifi_strength": {
+        "name": "Síla Wi-Fi"
+      },
+      "accessory_battery": {
+        "name": "Baterie {accessory}",
+        "state": {
+          "good": "Dobrá",
+          "low": "Slabá",
+          "critical": "Kritická",
+          "unknown": "Neznámá"
+        }
+      }
+    },
+    "switch": {
+      "status_led": {
+        "name": "Stavová LED"
+      },
+      "chime_enabled": {
+        "name": "Zvonek"
+      },
+      "auto_tracking": {
+        "name": "Automatické sledování PTZ"
+      },
+      "wake_on_motion": {
+        "name": "Probuzení při pohybu"
+      },
+      "microphone": {
+        "name": "Mikrofon"
+      },
+      "motion_detection": {
+        "name": "Detekce pohybu"
+      },
+      "motion_light": {
+        "name": "Světlo pohonu aktivované pohybem"
+      },
+      "auto_relock": {
+        "name": "Automatické opětovné zamčení"
+      },
+      "door_sensor": {
+        "name": "Senzor dveří"
+      },
+      "lock_mode": {
+        "name": "Vypnout ovladače"
+      },
+      "alert_rule": {
+        "name": "Upozornění: {rule}"
+      },
+      "temperature_alert": {
+        "name": "Teplotní upozornění"
+      },
+      "smart_secure": {
+        "name": "Smart Secure"
+      },
+      "chime_light": {
+        "name": "Stavové světlo"
+      },
+      "pin_lockout": {
+        "name": "Zablokování po chybném PIN"
+      },
+      "voice_deterrent": {
+        "name": "Hlasové odstrašení"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    }
+  },
+  "exceptions": {
+    "session_ended": {
+      "message": "MyQ ukončilo relaci. Znovu připojte MyQ v Nastavení > Zařízení a služby."
+    },
+    "session_renewal": {
+      "message": "MyQ tentokrát relaci neobnovilo. Pokus se zopakuje."
+    },
+    "rate_limited": {
+      "message": "MyQ omezuje počet požadavků. Zkuste to později."
+    },
+    "access_denied": {
+      "message": "MyQ tento požadavek nepovolilo: {detail}"
+    },
+    "cannot_connect": {
+      "message": "Nepodařilo se připojit k MyQ: {detail}"
+    },
+    "command_uncertain": {
+      "message": "MyQ nepotvrdilo výsledek, proto se požadavek neopakoval: {detail}"
+    },
+    "command_rejected": {
+      "message": "Požadavek nebyl dokončen: {detail}"
+    },
+    "unexpected_response": {
+      "message": "MyQ poslalo neočekávanou odpověď: {detail}"
+    },
+    "myq_error": {
+      "message": "Požadavek na MyQ se nezdařil: {detail}"
+    },
+    "temperature_or_range": {
+      "message": "Zvolte jednu teplotu, nebo rozsah pro topení a chlazení."
+    },
+    "temperature_needs_mode": {
+      "message": "Jedna teplota vyžaduje režim topení nebo chlazení."
+    },
+    "temperature_required": {
+      "message": "Je vyžadována cílová teplota termostatu."
+    },
+    "whole_number": {
+      "message": "Hodnota musí být celé číslo."
+    },
+    "whole_minutes": {
+      "message": "Doba do zavření musí být celý počet minut."
+    },
+    "unsupported_option": {
+      "message": "Tato možnost není pro toto zařízení dostupná."
+    },
+    "setting_unavailable": {
+      "message": "Toto nastavení teď pro toto zařízení není dostupné."
+    },
+    "no_lockout": {
+      "message": "Žádné zablokování klávesnice není aktivní."
+    },
+    "entry_not_loaded": {
+      "message": "Vybraná integrace MyQ není načtena."
+    },
+    "device_not_found": {
+      "message": "Vyberte jedno aktuálně registrované zařízení MyQ."
+    },
+    "legacy_entry": {
+      "message": "Tuto položku vytvořila dřívější integrace MyQ v Home Assistant a nelze ji použít. Odstraňte ji a poté MyQ přidejte znovu."
+    },
+    "service_refused": {
+      "message": "MyQ požadavek odmítlo: {detail}"
+    }
+  },
+  "services": {
+    "validate_session": {
+      "name": "Ověřit relaci",
+      "description": "Kontrola identity, účtu a zařízení jen pro čtení, s volitelným obnovením tokenu. Vrací počty bez přihlašovacích údajů a identifikátorů. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Integrace",
+          "description": "Položka konfigurace MyQ, která se má zkontrolovat."
+        },
+        "refresh": {
+          "name": "Ověřit obnovení tokenu",
+          "description": "Obnoví relaci, trvale uloží obměněné tokeny a ověří, že identita zůstala stejná."
+        }
+      }
+    },
+    "get_accessories": {
+      "name": "Získat příslušenství",
+      "description": "Načte spárované příslušenství pohonu a pro tuto načtenou integraci zapne diagnostiku jeho baterií. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "rename_accessory": {
+      "name": "Přejmenovat příslušenství",
+      "description": "Přejmenuje spárované příslušenství (1 až 24 znaků, název na daném pohonu ještě nepoužitý) a počká na ohlášené potvrzení. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "accessory_serial": {
+          "name": "Sériové číslo příslušenství",
+          "description": "Vyberte existující příslušenství z get_accessories."
+        },
+        "name": {
+          "name": "Název",
+          "description": "Název existujícího příslušenství nebo PIN."
+        }
+      }
+    },
+    "remove_accessory": {
+      "name": "Odebrat příslušenství",
+      "description": "Odebere spárované příslušenství a počká na potvrzení, že už není přítomno. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "accessory_serial": {
+          "name": "Sériové číslo příslušenství",
+          "description": "Vyberte existující příslušenství z get_accessories."
+        }
+      }
+    },
+    "set_auto_relock": {
+      "name": "Nastavit automatické opětovné zamčení",
+      "description": "Nastaví automatické opětovné zamčení podporovaného staršího zámku a počká na ohlášené potvrzení. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "enabled": {
+          "name": "Zapnuto",
+          "description": "Požadovaný stav zapnutí."
+        },
+        "seconds": {
+          "name": "Prodleva",
+          "description": "Nativní prodleva automatického opětovného zamčení v sekundách."
+        }
+      }
+    },
+    "get_schedules": {
+      "name": "Získat plány",
+      "description": "Načte plány existující konfigurace funkce kamery. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "feature": {
+          "name": "Funkce kamery",
+          "description": "Funkce přidružená k existující konfiguraci pracovního postupu."
+        }
+      }
+    },
+    "set_schedule_enabled": {
+      "name": "Zapnout nebo vypnout plán",
+      "description": "Zapne nebo vypne existující plán pracovního postupu kamery a potvrdí změnu. Plán nelze zapnout, pokud se překrývá s jiným zapnutým plánem stejné funkce. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "feature": {
+          "name": "Funkce kamery",
+          "description": "Funkce přidružená k existující konfiguraci pracovního postupu."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Existující konfigurace patřící k vybranému zařízení a funkci."
+        },
+        "schedule_id": {
+          "name": "ID plánu",
+          "description": "ID existujícího plánu; při přidávání plánu vynechte."
+        },
+        "enabled": {
+          "name": "Zapnuto",
+          "description": "Požadovaný stav zapnutí."
+        }
+      }
+    },
+    "save_schedule": {
+      "name": "Uložit plán",
+      "description": "Přidá nebo aktualizuje plán pracovního postupu kamery a potvrdí ohlášené dokončení. Bez ID konfigurace vytvoří první podporovanou konfiguraci funkce, jen pokud žádná neexistuje. Zapnutý plán se nesmí překrývat s jiným zapnutým plánem stejné funkce. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "feature": {
+          "name": "Funkce kamery",
+          "description": "Funkce přidružená k existující konfiguraci pracovního postupu."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "ID existující konfigurace. Vynechte jen při vytváření první podporované konfigurace funkce."
+        },
+        "schedule_id": {
+          "name": "ID plánu",
+          "description": "ID existujícího plánu; při přidávání plánu vynechte."
+        },
+        "label": {
+          "name": "Označení",
+          "description": "Označení plánu."
+        },
+        "days": {
+          "name": "Dny",
+          "description": "Dny v týdnu v časovém pásmu existující konfigurace."
+        },
+        "start_time": {
+          "name": "Čas začátku",
+          "description": "Místní čas ve formátu HH:mm:00."
+        },
+        "end_time": {
+          "name": "Čas konce",
+          "description": "Místní čas ve formátu HH:mm:00; jiný než čas začátku."
+        },
+        "enabled": {
+          "name": "Zapnuto",
+          "description": "Požadovaný stav zapnutí."
+        }
+      }
+    },
+    "delete_schedule": {
+      "name": "Smazat plán",
+      "description": "Smaže existující plán pracovního postupu kamery a potvrdí, že už neexistuje. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "feature": {
+          "name": "Funkce kamery",
+          "description": "Funkce přidružená k existující konfiguraci pracovního postupu."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Existující konfigurace patřící k vybranému zařízení a funkci."
+        },
+        "schedule_id": {
+          "name": "ID plánu",
+          "description": "ID existujícího plánu; při přidávání plánu vynechte."
+        }
+      }
+    },
+    "get_pins": {
+      "name": "Získat PIN kódy",
+      "description": "Načte názvy, ID, přístup a stav PIN kódů vzdáleně ovládaného zámku. Číselné PIN kódy se nikdy nevracejí. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "save_pin": {
+      "name": "Uložit PIN",
+      "description": "Vytvoří nebo aktualizuje PIN vzdáleně ovládaného zámku ze soukromého místního souboru a počká na stav synchronizace. Integrace si PIN neuchovává; po použití soubor odstraňte. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "name": {
+          "name": "Název",
+          "description": "Název existujícího příslušenství nebo PIN."
+        },
+        "pin_file": {
+          "name": "Soukromý soubor s PIN",
+          "description": "Název souboru JSON přímo v konfiguračním adresáři HA, s číslicemi pod klíčem \"pin\"; jeho vlastníkem je HA a číst ho smí jen vlastník. Do sběrnice služeb se dostane jen tento název souboru."
+        },
+        "pin_id": {
+          "name": "ID PIN",
+          "description": "Existující ID z get_pins; pro přidání vynechte."
+        }
+      }
+    },
+    "delete_pin": {
+      "name": "Smazat PIN",
+      "description": "Smaže PIN vzdáleně ovládaného zámku a počká na potvrzení, že už neexistuje. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "pin_id": {
+          "name": "ID PIN",
+          "description": "Existující ID z get_pins; pro přidání vynechte."
+        }
+      }
+    },
+    "get_guests": {
+      "name": "Získat hosty",
+      "description": "Načte existující hosty MyQ a plány jejich povolených zařízení. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "set_guest_devices": {
+      "name": "Nastavit zařízení hosta",
+      "description": "Nahradí seznam zařízení v existujícím plánu hosta a zachová jeho časová omezení. Přijímají se jen typy zařízení, které aplikace MyQ umožňuje sdílet. Odebráním video klávesnice se PIN hosta na ní neodstraní; nejprve ho odstraňte v aplikaci. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "account_user_id": {
+          "name": "ID hosta",
+          "description": "Existující host z get_guests."
+        },
+        "access_schedule_id": {
+          "name": "Plán přístupu hosta",
+          "description": "Existující plán hosta z get_guests."
+        },
+        "allowed_serials": {
+          "name": "Sériová čísla povolených zařízení",
+          "description": "Existující zařízení ve stejném účtu MyQ. Prázdný seznam odebere tomuto plánu veškerý přístup k zařízením."
+        }
+      }
+    },
+    "remove_guest": {
+      "name": "Odebrat hosta",
+      "description": "Odvolá přístup existujícího hosta a potvrdí, že už neexistuje. Vlastníky a spoluvlastníky touto akcí odebrat nelze. Na rozdíl od aplikace MyQ tato akce předem neodstraní PIN kódy hosta na klávesnicích; odstraňte je nejdříve v aplikaci. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "account_user_id": {
+          "name": "ID hosta",
+          "description": "Existující host z get_guests."
+        }
+      }
+    },
+    "assign_accessory": {
+      "name": "Přiřadit příslušenství",
+      "description": "Přiřadí spárované příslušenství existujícímu hostovi, který už má přístup k pohonu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "accessory_serial": {
+          "name": "Sériové číslo příslušenství",
+          "description": "Vyberte existující příslušenství z get_accessories."
+        },
+        "account_user_id": {
+          "name": "ID hosta",
+          "description": "Existující host z get_guests."
+        }
+      }
+    },
+    "set_auto_lock": {
+      "name": "Nastavit automatické zamčení",
+      "description": "Nastaví automatické zamykání podporovaného nativního Wi-Fi zámku. Nula ho vypne; podporované prodlevy jsou 30, 60, 90, 120 a 180 sekund. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "seconds": {
+          "name": "Prodleva",
+          "description": "Prodleva v sekundách, než se zámek sám zamkne; 0 automatické zamykání vypne."
+        }
+      }
+    },
+    "set_door_sensor": {
+      "name": "Nastavit senzor dveří",
+      "description": "Zapne nebo vypne nastavený a zkalibrovaný senzor dveří nativního Wi-Fi zámku a potvrdí ohlášený stav. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "enabled": {
+          "name": "Zapnuto",
+          "description": "Požadovaný stav zapnutí."
+        }
+      }
+    },
+    "rename_device": {
+      "name": "Přejmenovat zařízení",
+      "description": "Přejmenuje zařízení MyQ v účtu MyQ (až 24 znaků, stejně jako v aplikaci) a potvrdí nový název. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "name": {
+          "name": "Název",
+          "description": "Nový název v MyQ, 1 až 24 znaků."
+        }
+      }
+    },
+    "get_device_history": {
+      "name": "Získat historii zařízení",
+      "description": "Vrátí jednu stránku historie aktivity zařízení v MyQ, od nejstarších záznamů: co se stalo, kdy a kdo to provedl. Identifikátory uživatelů jsou vynechány. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "continuation": {
+          "name": "Pokračování",
+          "description": "Hodnota pokračování z předchozí odpovědi pro načtení další stránky."
+        }
+      }
+    },
+    "get_alerts": {
+      "name": "Získat upozornění",
+      "description": "Vrátí pravidla oznámení MyQ pro zařízení, zda je každé z nich zapnuté, a kdy v účtu končí pozastavení upozornění na pohyb z kamer. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "snooze_alerts": {
+      "name": "Pozastavit upozornění",
+      "description": "Pozastaví oznámení o pohybu ze všech kamer v účtu zařízení, s volbami z aplikace MyQ: 2 hodiny, 4 hodiny nebo do zítřka 6:00. Pro vlastníky a spoluvlastníky. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "duration": {
+          "name": "Doba trvání",
+          "description": "Jak dlouho pozastavení trvá."
+        }
+      }
+    },
+    "cancel_alert_snooze": {
+      "name": "Zrušit pozastavení upozornění",
+      "description": "Ukončí pozastavení upozornění na pohyb z kamer v účtu zařízení. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "get_thermostat_programs": {
+      "name": "Získat programy termostatu",
+      "description": "Vrátí předvolby a plány propojeného termostatu (jen pro čtení). Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "get_keypad_doors": {
+      "name": "Získat vrata na klávesnici",
+      "description": "Vrátí vrata na video klávesnici: tlačítko, ke kterému jsou přiřazena, jejich název a zda jsou spárována s pohonem. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "rename_keypad_door": {
+      "name": "Přejmenovat vrata na klávesnici",
+      "description": "Přejmenuje vrata na video klávesnici, která nejsou spárována s pohonem; spárovaná vrata přebírají název pohonu. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "door_number": {
+          "name": "Číslo vrat",
+          "description": "Tlačítko klávesnice, ke kterému jsou vrata přiřazena, 1 až 9."
+        },
+        "name": {
+          "name": "Název",
+          "description": "1 až 24 znaků."
+        }
+      }
+    },
+    "get_smart_secure": {
+      "name": "Získat Smart Secure",
+      "description": "Vrátí konfigurace Smart Secure v účtu: zda je každá zapnutá, její kamery a akce, pozastavení a plány. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        }
+      }
+    },
+    "snooze_smart_secure": {
+      "name": "Pozastavit Smart Secure",
+      "description": "Pozastaví konfiguraci Smart Secure na 2 nebo 4 hodiny, stejně jako aplikace MyQ. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Z akce Získat Smart Secure."
+        },
+        "duration": {
+          "name": "Doba trvání",
+          "description": "Jak dlouho pozastavení trvá."
+        }
+      }
+    },
+    "end_smart_secure_snooze": {
+      "name": "Ukončit pozastavení Smart Secure",
+      "description": "Ukončí pozastavení konfigurace Smart Secure. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Z akce Získat Smart Secure."
+        }
+      }
+    },
+    "save_smart_secure_schedule": {
+      "name": "Uložit plán Smart Secure",
+      "description": "Přidá plán do konfigurace Smart Secure, nebo existující plán změní. Konec před začátkem přesahuje do dalšího dne; 00:00:00 až 23:59:59 znamená celý den. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Z akce Získat Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID plánu",
+          "description": "Pro přidání plánu vynechte."
+        },
+        "label": {
+          "name": "Označení",
+          "description": "1 až 64 znaků."
+        },
+        "days": {
+          "name": "Dny",
+          "description": "Dny v týdnu v časovém pásmu existující konfigurace."
+        },
+        "start_time": {
+          "name": "Čas začátku",
+          "description": "Místní čas, HH:MM:SS."
+        },
+        "end_time": {
+          "name": "Čas konce",
+          "description": "Místní čas, HH:MM:SS."
+        },
+        "enabled": {
+          "name": "Zapnuto",
+          "description": "Zda je plán zapnutý."
+        }
+      }
+    },
+    "delete_smart_secure_schedule": {
+      "name": "Smazat plán Smart Secure",
+      "description": "Smaže plán z konfigurace Smart Secure. Smazáním jejího posledního plánu se Smart Secure vypne, na což upozorňuje i aplikace MyQ. Jen pro vlastníka účtu. Vyžaduje oprávnění správce Home Assistant.",
+      "fields": {
+        "device_id": {
+          "name": "Zařízení",
+          "description": "Aktuálně registrované zařízení MyQ."
+        },
+        "configuration_id": {
+          "name": "ID konfigurace",
+          "description": "Z akce Získat Smart Secure."
+        },
+        "schedule_id": {
+          "name": "ID plánu",
+          "description": "ID existujícího plánu; při přidávání plánu vynechte."
+        }
+      }
+    }
+  }
+}

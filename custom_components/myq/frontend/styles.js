@@ -275,8 +275,7 @@ button:focus-visible, input:focus-visible, label:focus-within:has(input[type="co
 .chip { max-width: 100%; white-space: nowrap; }
 .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip:hover { background: color-mix(in srgb, var(--tone) 22%, transparent); }
-.chip.light { --tone: #e9a10f; }
-.chip.vacation { --tone: var(--myq-moving); }
+.chip.remotes { --tone: var(--myq-moving); }
 .chip.fault { --tone: var(--myq-error); }
 .chip.warning { --tone: var(--myq-open); }
 .chip.neutral { --tone: var(--myq-muted); }

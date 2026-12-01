@@ -50,8 +50,7 @@
     "door_view": "Mostrar puerta",
     "customize": "Personalizar",
     "details": "Detalles",
-    "light_on": "Luz encendida",
-    "vacation": "Modo vacaciones",
+    "remotes_disabled": "Mandos a distancia desactivados",
     "fault": "Fallo {codes}",
     "battery": "Batería de respaldo",
     "command_failed": "{name} no ha aceptado el comando.",
@@ -60,8 +59,7 @@
     "check_failed": "No se ha podido comprobar {name}: {error}",
     "activity": "Actividad reciente",
     "no_activity": "Sin cambios en los últimos 7 días",
-    "by": "por {name}",
-    "via": "vía {source}"
+    "by": "por {name}"
   },
   "camera": {
     "live": "En directo",

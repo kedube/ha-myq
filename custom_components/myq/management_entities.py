@@ -17,7 +17,7 @@ from .api.management import (
     can_reset_pin_lockout,
 )
 from .entity import MyQEntity
-from .exceptions import translated
+from .exceptions import invalid, translated
 
 
 def _access(coordinator, device):
@@ -96,7 +96,6 @@ class _AutoRelockSetting(MyQEntity):
 
 class MyQAutoRelock(_AutoRelockSetting, SwitchEntity):
     _attr_translation_key = "auto_relock"
-    _attr_icon = "mdi:lock-clock"
 
     @property
     def is_on(self):
@@ -120,7 +119,6 @@ class MyQAutoRelock(_AutoRelockSetting, SwitchEntity):
 
 class MyQAutoRelockDelay(_AutoRelockSetting, SelectEntity):
     _attr_translation_key = "auto_relock_delay"
-    _attr_icon = "mdi:timer-lock"
     _attr_options = [str(seconds) for seconds in AUTO_RELOCK_SECONDS]
 
     @property
@@ -130,7 +128,7 @@ class MyQAutoRelockDelay(_AutoRelockSetting, SelectEntity):
 
     async def async_select_option(self, option):
         if option not in self.options or not self.available:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         seconds = AUTO_RELOCK_SECONDS[self.options.index(option)]
         await self.coordinator.execute(
             self.coordinator.management.set_auto_relock(
@@ -151,6 +149,12 @@ class MyQAccessoryBattery(MyQEntity, SensorEntity):
         self._attr_translation_key = "accessory_battery"
         self._attr_translation_placeholders = {"accessory": accessory.name}
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # Polled only while a battery sensor is enabled (it is added only then).
+        self.coordinator.follow_accessories(self.device_key, True)
+        self.async_on_remove(lambda: self.coordinator.follow_accessories(self.device_key, False))
+
     @property
     def native_value(self):
         for accessory in getattr(self.coordinator.data, "accessories", {}).get(self.device_key, ()):
@@ -165,7 +169,6 @@ class MyQAccessoryBattery(MyQEntity, SensorEntity):
 
 class MyQAutomaticLockDelay(MyQEntity, SelectEntity):
     _attr_translation_key = "automatic_lock_delay"
-    _attr_icon = "mdi:lock-clock"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = ["off", *(str(seconds) for seconds in AUTO_LOCK_SECONDS if seconds)]
 
@@ -186,7 +189,7 @@ class MyQAutomaticLockDelay(MyQEntity, SelectEntity):
 
     async def async_select_option(self, option):
         if option not in self.options or not self.available:
-            raise translated("unsupported_option")
+            raise invalid("unsupported_option")
         await self.coordinator.execute(
             self.coordinator.management.set_auto_lock(
                 self.device, AUTO_LOCK_SECONDS[self.options.index(option)]
@@ -196,7 +199,6 @@ class MyQAutomaticLockDelay(MyQEntity, SelectEntity):
 
 class MyQDoorSensor(MyQEntity, SwitchEntity):
     _attr_translation_key = "door_sensor"
-    _attr_icon = "mdi:door-closed"
     _attr_entity_category = EntityCategory.CONFIG
 
     @property
@@ -234,7 +236,6 @@ class MyQLockMode(MyQEntity, SwitchEntity):
     """The app's opener lock mode: the physical remotes and keypads stop working."""
 
     _attr_translation_key = "lock_mode"
-    _attr_icon = "mdi:remote-off"
     _attr_entity_category = EntityCategory.CONFIG
 
     @property
@@ -266,7 +267,6 @@ class MyQClearPinLockout(MyQEntity, ButtonEntity):
     """Clears a wrong-PIN keypad lockout. Security-sensitive, so disabled by default."""
 
     _attr_translation_key = "clear_pin_lockout"
-    _attr_icon = "mdi:lock-reset"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_entity_registry_enabled_default = False
 
@@ -288,7 +288,6 @@ class MyQClearPinLockout(MyQEntity, ButtonEntity):
 class MyQAlertRule(MyQEntity, SwitchEntity):
     """One MyQ notification rule for this device (AlertDto.is_enabled)."""
 
-    _attr_icon = "mdi:bell-badge"
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator, device, rule):

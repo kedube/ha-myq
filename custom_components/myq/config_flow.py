@@ -382,21 +382,21 @@ class MyQFlow(ConfigFlow, domain=DOMAIN):
         if challenge is None:
             self._close_login()
             return self._credentials_form(errors or {"base": "unsupported_auth"})
-        schema = vol.In(challenge.choices) if challenge.kind == "method" else SECRET
+        # Two steps, each with its own translated text: choosing how MyQ sends the code
+        # (mfa_method), and entering it (mfa). Either form is answered here.
+        method = challenge.kind == "method"
         return self.async_show_form(
-            step_id="mfa",
+            step_id="mfa_method" if method else "mfa",
             data_schema=vol.Schema(
                 {
-                    vol.Required("response"): schema,
+                    vol.Required("response"): vol.In(challenge.choices) if method else SECRET,
                 }
             ),
             errors=errors,
-            description_placeholders={
-                "instruction": "Choose a verification method."
-                if challenge.kind == "method"
-                else "Enter the verification code supplied by MyQ.",
-            },
         )
+
+    async def async_step_mfa_method(self, user_input=None):
+        return await self.async_step_mfa(user_input)
 
     async def _complete_browser(self, pasted: str) -> dict[str, str] | None:
         """Exchange the pasted app address for a session; the form's errors if not.

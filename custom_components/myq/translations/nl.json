@@ -16,11 +16,18 @@
           "browser": "Log in plaats daarvan in op de pagina van MyQ in je browser. E-mailadres en wachtwoord zijn niet nodig en worden niet verstuurd."
         }
       },
+      "mfa_method": {
+        "title": "MyQ-verificatie",
+        "description": "Kies hoe MyQ je de verificatiecode stuurt.",
+        "data": {
+          "response": "Verificatiemethode"
+        }
+      },
       "mfa": {
         "title": "MyQ-verificatie",
-        "description": "{instruction}",
+        "description": "Voer de verificatiecode in die MyQ je heeft gestuurd.",
         "data": {
-          "response": "Verificatieantwoord"
+          "response": "Verificatiecode"
         }
       },
       "browser": {

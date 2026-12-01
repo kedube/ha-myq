@@ -31,7 +31,7 @@ your current role first.
 | **Cameras** | Camera entity, settings, controls and recordings. Owners of a standalone camera also get its **Location**. See [cameras](#cameras). | Live video on cameras that are neither TC cameras nor on MyQ's WebRTC route |
 | **Wi-Fi and partner locks** | Lock with lock/unlock and state. Wi-Fi lock owners and co-owners also get **Automatic lock delay**, **Door sensor**, and a **Calibrate lock** button (disabled by default) while the lock hasn't found which way its bolt turns. | Bluetooth-only operations, partner-lock settings |
 | **Gateway-connected locks** | Lock with lock/unlock and state. Owners get **Auto relock** and **Auto relock delay**. Lock PINs through [actions](#actions). | Bluetooth-only operations |
-| **Linked thermostats** | Climate entity with the thermostat's modes, fan modes and setpoint limits, and what it is doing. Owners also get **Temperature unit** and the **Temperature alert** with its **low** and **high** limits. Presets and schedules can be read through an action. | Changing presets or schedules |
+| **Linked thermostats** | Climate entity with the thermostat's modes, fan modes and setpoint limits, and what it is doing. It can be turned off and on (by voice assistants, the tile card's power button or `climate.turn_off` and `climate.turn_on`); turning it on goes back to the mode it last ran in. Owners also get **Temperature unit** and the **Temperature alert** with its **low** and **high** limits. Presets and schedules can be read through an action. | Changing presets or schedules |
 | **Wi-Fi chimes** | Owners get **Chime volume** and **Status light**. | Choosing chime sounds |
 | **Video keypads** | Owners and co-owners get the wrong-PIN lockout settings (see below). Doors not paired with an opener can be renamed through an action. | Pairing doors |
 | **Gateways, hubs, remotes, wall controls and other devices** | A device-type sensor and any diagnostics MyQ reports. An opener's paired accessories can be managed through actions. | Controls, pairing, Wi-Fi setup |
@@ -64,8 +64,8 @@ These appear when MyQ reports the value:
   7 or 10) and **Wrong-PIN lockout time** (1 to 30 minutes).
 - **Firmware:** an update entity for locks, openers and cameras that report
   firmware versions. It shows that an update exists; installing is done in the
-  app. For a camera with an update waiting, the update dialog shows MyQ's release
-  notes. A camera's firmware entity uses Home Assistant's update icon rather than
+  app. While a camera installs an update, the entity shows it installing. For a
+  camera with an update waiting, the update dialog shows MyQ's release notes. A camera's firmware entity uses Home Assistant's update icon rather than
   the MyQ logo.
 - **Every device:** a **Device type** sensor, which also shows your account role
   and the device's linked camera, opener or gateway.
@@ -78,20 +78,23 @@ Door cycles and battery levels keep long-term statistics.
   fire an event for each new history entry. `event_type` is the device event,
   such as `open` or `locked`, and `activity` is the kind of entry. For an opener
   with a camera, a door event also carries `recording`, the media ID of the clip
-  the door started. While any Activity entity is enabled, each full poll reads
-  one history page per account.
+  the door started, when MyQ has it by the time the entry is first seen. While
+  any Activity entity is enabled, each full poll reads one history page per
+  account.
 - **Alert: …** switches turn each MyQ notification rule on or off. A rule that
   is one half of a linked pair, such as a camera rule tied to a door's, changes
   together with the other half, on the other device, as in the app.
 - **Smart Secure**, for the account owner, turns the account's Smart Secure on or
   off: cameras that see a person close doors, lock locks, sound a siren or turn
   on a light during their schedules. It is set up in the MyQ app (it needs a
-  subscription) and appears on its first camera. Its attributes list the cameras
+  subscription) and appears on its first camera, moving to another camera if
+  the cameras it uses change. Its attributes list the cameras
   and actions, and when a snooze ends. Snoozing and schedules are
   [actions](#actions).
 - **Accessory battery** sensors for an opener's remotes and keypads are disabled
-  by default. They update every five minutes once the `get_accessories` action
-  has run, and after a restart while one is enabled.
+  by default; the `get_accessories` action creates them. While one of an
+  opener's battery sensors is enabled, its accessories are read every five
+  minutes.
 
 ### How devices are grouped
 
@@ -122,7 +125,8 @@ after MyQ no longer returns it.
   roles, camera locations, Smart Secure and voice deterrent voices every 30
   minutes; the account's feature flags every hour; the list of accounts every 6
   hours. A change made from Home Assistant re-reads what it changed straight
-  away.
+  away: a camera setting re-reads only that camera. A change MyQ refuses
+  re-reads everything, the account roles included, as a role may have changed.
 - **After a command**, or while a poll shows a door or lock moving, that
   device's account is re-read every 5 seconds until the device reaches its
   target state, for up to 30 seconds (locks), 60 (openers and lamps), 90
@@ -135,7 +139,12 @@ after MyQ no longer returns it.
   MyQ service until its requested wait is over. Repeated limits without a stated
   wait back off from one minute to an hour.
 - **Partial failures.** A failed camera, settings or management read does not
-  make working door or lock entities unavailable.
+  make working door or lock entities unavailable. When one of MyQ's services
+  does not answer in time, its other reads wait for the next poll instead of
+  each waiting for the timeout. What they read before stays shown, and the read
+  that got no answer is sent after the others at the next poll. A read MyQ
+  refuses is not sent again for five minutes, or until what it reads is changed
+  from Home Assistant; its error stays in the diagnostics meanwhile.
 - **Sessions** renew automatically. See [sign-in](sign-in.md#staying-signed-in).
 
 ## Cameras
@@ -211,6 +220,15 @@ the load on the Home Assistant host is small.
   fallback adds some seconds before the picture appears.
   `transport.mode_results` shows `No video came within 5 seconds` for a way
   that connected but stayed silent.
+- The way that last brought a camera's video is tried first for the next hour,
+  so a camera reached only through the relay or the TLS channel does not wait
+  for the ways that fail for it. `transport.mode_preferred` shows it. If it
+  fails, the usual order is tried, and the next start begins with that order.
+- A start that reached the camera but got no video any way is tried again once
+  straight away, as is one that lost its connection to MyQ's camera service.
+- When MyQ's camera service stops answering without closing the connection
+  (after a router restart or an internet failover, for example), Home
+  Assistant closes it within about a minute and a half and signs in again.
 - Live video runs over the connection the integration keeps signed in for the
   account's camera status, as the MyQ app does, so opening a view needs no
   sign-in. In the camera's diagnostics, `transport.signaling` is `shared`, or
@@ -309,18 +327,19 @@ the load on the Home Assistant host is small.
 - Home Assistant's stream features work, including `camera.record` and
   **Preload camera stream**. Preloading keeps the camera streaming all the time;
   leave it off unless you want that.
-- A camera session that brings no video at all within 8 seconds is replaced
-  with a new one straight away, while the player keeps waiting. If the new one
-  brings none either, it ends as below. `session_ends` counts these as
-  `The camera sent no video`.
+- A session starts when the camera's first video arrives, and a player waiting
+  for it starts from that first picture.
 - Some cameras end a live stream on their own after several minutes. When the
-  camera stops sending after the session has streamed for at least a minute, a
-  new session is started straight away while players keep their connection.
-  Each player goes on from the new session's first keyframe, so a recording or
-  Frigate sees a short pause instead of the stream ending. `sessions_renewed`
-  counts these; `session_ends` counts each as `Tend camera stopped sending
-  video`. `renewal_gaps` lists the latest 8 pauses in seconds, the latest first:
-  from the last video before each renewal to the first video after it.
+  camera stops sending, or its video or the connection to MyQ's camera service
+  drops, after the session has streamed for at least a minute, a new session is
+  started straight away while players keep their connection. Each player goes
+  on from the new session's first keyframe, so a recording or Frigate sees a
+  short pause instead of the stream ending. A session refused by MyQ, or whose
+  camera could not be woken, ends instead. `sessions_renewed` counts renewals;
+  `session_ends` counts each by why the session ended, such as `Tend camera
+  stopped sending video`. `renewal_gaps` lists the latest 8 pauses in seconds,
+  the latest first: from the last video before each renewal to the first video
+  after it.
 - A camera can also stall for a while without ending its session. Any gap of 2
   seconds or more between two pieces of a session's video counts in
   `video_pauses`. `recent_video_pauses` lists the latest 16, the latest first:
@@ -333,9 +352,9 @@ the load on the Home Assistant host is small.
   the broker's answer (TimeoutError)`. A sign-in connects to MyQ's front door,
   which sends it on to a broker. The step is connecting to either, or waiting
   for its answer. The status connection's errors name the step the same way.
-- If the camera can't be reached, or a session ends by itself, Home Assistant's
-  player shows an error and may retry. The integration waits 15 seconds before
-  the next camera session, writes each reason to the log once with the camera's
+- If the camera can't be reached, or a session ends by itself without being
+  renewed, Home Assistant's player shows an error and may retry. The
+  integration waits 15 seconds before the next camera session, writes each reason to the log once with the camera's
   entity ID, and shows the last error in the camera's diagnostics.
 - The video is served on an address only the Home Assistant host can reach. Its
   port and path change when Home Assistant restarts. In Home Assistant 2026.5
@@ -349,8 +368,9 @@ re-encodes the video for each viewer, which uses CPU on the Home Assistant host.
 These cameras keep their audio features.
 
 - Up to four people can watch one camera at once, sharing one MyQ session. A
-  fifth viewer, or one who joins while the session is starting, is told the
-  camera is busy.
+  viewer who arrives while the session is starting or closing waits for it (up
+  to 30 seconds), then joins it or starts the next one. A fifth viewer is told
+  the camera is busy.
 - A view ends when the last viewer closes it, or after ten minutes. Reopen the
   camera to start a new one. A failed view does not reconnect by itself.
 - A WebRTC-capable browser is needed. There is no RTSP or HLS address, no
@@ -432,8 +452,8 @@ Buttons appear for the controls a camera advertises:
 | Control | Notes |
 | --- | --- |
 | Pan, tilt, zoom and stop | Need an open live view on the WebRTC route. Each press moves one step; a stop follows after one second. |
-| **Go to …** saved positions | One button per position saved in the app. No live view needed. |
-| Sound siren, stop siren | No live view needed. The siren is stopped after ten seconds. |
+| **Go to …** saved positions | One button per position saved in the app. No live view needed; they also work while one is open. |
+| Sound siren, stop siren | No live view needed; they also work while one is open. The siren is stopped after ten seconds. |
 | Enable and mute microphone | Need an open live view on the WebRTC route. The microphone mutes itself after 30 seconds. |
 
 Any account role can use these controls, as in the app. The timed stops are sent
@@ -650,7 +670,7 @@ retried. Actions that return data use Home Assistant's action responses.
 | `get_alerts` | The device's notification rules, whether each is on, and when the account's camera motion snooze ends (`snoozed_until`, empty when none is active). |
 | `snooze_alerts`, `cancel_alert_snooze` | Snooze the motion notifications of all the account's cameras, with the app's choices (`two_hours`, `four_hours` or `until_morning`, which is 6:00 the next day in Home Assistant's time zone), or end the snooze. Owners and co-owners. |
 | `rename_device` | Rename a device in MyQ (1 to 24 characters). Owner only. |
-| `get_accessories` | List an opener's paired remotes and keypads, and start updating their battery sensors. |
+| `get_accessories` | List an opener's paired remotes and keypads, and create their battery sensors (disabled by default). |
 | `rename_accessory`, `remove_accessory`, `assign_accessory` | Manage a paired accessory. Assigning needs an existing guest who already has access to the opener. |
 | `set_auto_relock` | Turn a gateway lock's auto relock on or off, with its delay. |
 | `set_auto_lock` | Set a Wi-Fi lock's automatic lock delay (30, 60, 90, 120 or 180 seconds), or 0 to turn it off. |

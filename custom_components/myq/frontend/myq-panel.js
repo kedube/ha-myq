@@ -99,6 +99,10 @@ class MyQPanel extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._doorCards = new Map();
+    /** The doors' cover states and toolbar inputs last shown (_update). */
+    /** @type {any[]} */
+    this._covers = [];
+    this._toolbarKey = "";
     this._cameraCards = new Map();
     /** @type {import("./types.js").PanelPayload | null} */
     this._data = null;
@@ -170,6 +174,9 @@ class MyQPanel extends HTMLElement {
     clearTimeout(this._retryTimer);
     this._unsubscribe?.();
     this._unsubscribe = null;
+    // Home Assistant makes a new panel for each visit: the connection must not keep this one.
+    this._connection?.removeEventListener("ready", this._onReconnect);
+    this._connection = null;
     for (const card of this._allCards()) card.setActive(false);
     this._customize?.close();
     this._settings?.close();
@@ -507,8 +514,19 @@ class MyQPanel extends HTMLElement {
     }
     for (const card of this._cameraCards.values()) card.update(hass);
     if (announcements.length) this._announcer.textContent = announcements.join(". ");
-    this._renderSummary();
-    this._renderToolbar();
+    // Home Assistant hands the panel a new hass for every state change anywhere. The summary
+    // and toolbar are worked out again only when what they show may have changed; the summary
+    // also follows the clock (_tick).
+    const covers = this.orderedDoors().map((door) => hass.states[door.entities.cover]);
+    if (force || covers.length !== this._covers.length || covers.some((stateObj, index) => stateObj !== this._covers[index])) {
+      this._covers = covers;
+      this._renderSummary();
+    }
+    const toolbar = [hass.dockedSidebar, hass.user?.is_admin, this._narrow, covers.length].join("|");
+    if (force || toolbar !== this._toolbarKey) {
+      this._toolbarKey = toolbar;
+      this._renderToolbar();
+    }
   }
 
   _renderSummary(force = false) {

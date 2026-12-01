@@ -8,18 +8,23 @@ import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from custom_components.myq import coordinator as coordinator_module
 from custom_components.myq.api.account_access import AccountAccess
 from custom_components.myq.api.backoff import ServiceBackoff
 from custom_components.myq.api.camera_settings import CameraSettings
 from custom_components.myq.api.client import Client
 from custom_components.myq.api.const import ACCOUNTS, ACTIONS, DEVICES
 from custom_components.myq.api.errors import (
+    AccessDenied,
+    ApplicationVerificationError,
     AuthenticationError,
     CannotConnect,
     CommandRejected,
     CommandUncertain,
     ProtocolError,
     RateLimited,
+    ServiceTimeout,
+    SessionRenewalFailed,
 )
 from custom_components.myq.api.http import Http, Response
 from custom_components.myq.api.video import VIDEO, Video
@@ -222,6 +227,161 @@ async def test_optional_quotas_preserve_new_door_state_and_stop_further_optional
     video.assert_awaited_once()
 
 
+async def test_a_service_that_does_not_answer_holds_back_only_its_own_reads(
+    hass, tokens, door, camera_device
+):
+    """One timeout per service per poll, not one per opener or camera."""
+    door2 = replace(door, serial="SECOND-DOOR")
+    camera2 = replace(camera_device, serial="SECOND-CAMERA")
+    devices = {d.key: d for d in (door, door2, camera_device, camera2)}
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(
+            coordinator.garage, "read", AsyncMock(side_effect=ServiceTimeout("no answer"))
+        ) as garage,
+        patch.object(
+            coordinator.video, "details", AsyncMock(side_effect=CannotConnect("reset"))
+        ) as video,
+    ):
+        snapshot = await coordinator._async_update_data()
+    assert snapshot.devices[door.key].door_state == "closed"
+    assert snapshot.garage_errors == {d.key: "ServiceTimeout" for d in (door, door2)}
+    garage.assert_awaited_once()
+    # A quick failure is not the service hanging: each camera is still tried.
+    assert snapshot.camera_errors == {d.key: "CannotConnect" for d in (camera_device, camera2)}
+    assert video.await_count == 2
+
+
+async def test_a_refused_optional_read_is_not_sent_again_for_a_while(
+    hass, tokens, door, camera_device, monkeypatch
+):
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    devices = {d.key: d for d in (door, camera_device)}
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(return_value={})),
+        patch.object(
+            coordinator.video, "details", AsyncMock(side_effect=AccessDenied("refused"))
+        ) as video,
+    ):
+        for _ in range(3):
+            snapshot = await coordinator._async_update_data()
+            assert snapshot.camera_errors == {camera_device.key: "AccessDenied"}
+        video.assert_awaited_once()
+        # After REFUSED_RETRY it is asked again.
+        for key, (at, error) in list(coordinator._refused.items()):
+            coordinator._refused[key] = at - coordinator_module.REFUSED_RETRY, error
+        await coordinator._async_update_data()
+        assert video.await_count == 2
+
+
+async def test_reads_held_back_by_a_timeout_still_show_what_was_read_lately(
+    hass, tokens, door, camera_device, camera_details
+):
+    """No request is sent for them, but cached settings and fresh details stay."""
+    door2 = replace(door, serial="SECOND-DOOR")
+    camera2 = replace(camera_device, serial="SECOND-CAMERA")
+    devices = {d.key: d for d in (door, door2, camera_device, camera2)}
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    settings = {"light_timer_setting": 90}
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(side_effect=ServiceTimeout("no"))),
+        patch.object(coordinator.garage, "cached", MagicMock(return_value=settings)),
+        patch.object(coordinator.video, "details", AsyncMock(return_value=camera_details)),
+    ):
+        coordinator.data = await coordinator._async_update_data()
+        # The first camera's details are due again and its read times out; the second's
+        # are fresh, so the timeout does not touch them.
+        coordinator._camera_read_at.pop(camera_device.key)
+        coordinator.video.details.side_effect = ServiceTimeout("no answer")
+        snapshot = await coordinator._async_update_data()
+    assert snapshot.garage_settings == {door.key: settings, door2.key: settings}
+    assert snapshot.garage_errors == {d.key: "ServiceTimeout" for d in (door, door2)}
+    assert snapshot.camera_errors == {camera_device.key: "ServiceTimeout"}
+    assert snapshot.cameras == {d.key: camera_details for d in (camera_device, camera2)}
+
+
+async def test_a_read_that_keeps_timing_out_does_not_hold_back_the_others(
+    hass, tokens, door, camera_device, camera_details
+):
+    """A timeout stops the loop's reads for the poll; the one that timed out goes last."""
+    camera2 = replace(camera_device, serial="SECOND-CAMERA")
+    devices = {d.key: d for d in (door, camera_device, camera2)}
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    read = []
+
+    async def details(device):
+        read.append(device.key)
+        if device.key == camera_device.key:
+            raise ServiceTimeout("no answer")
+        return camera_details
+
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(return_value={})),
+        patch.object(coordinator.video, "details", AsyncMock(side_effect=details)),
+    ):
+        snapshot = await coordinator._async_update_data()
+        assert read == [camera_device.key]
+        assert snapshot.camera_errors == {d.key: "ServiceTimeout" for d in (camera_device, camera2)}
+        read.clear()
+        snapshot = await coordinator._async_update_data()
+    assert read == [camera2.key, camera_device.key]
+    assert snapshot.cameras == {camera2.key: camera_details}
+    assert snapshot.camera_errors == {camera_device.key: "ServiceTimeout"}
+
+
+@pytest.mark.parametrize(
+    "error", [SessionRenewalFailed(), ApplicationVerificationError(), CannotConnect("reset")]
+)
+async def test_a_failure_of_the_session_or_network_is_not_remembered_as_a_refusal(
+    hass, tokens, door, camera_device, error
+):
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    devices = {d.key: d for d in (door, camera_device)}
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(return_value={})),
+        patch.object(coordinator.video, "details", AsyncMock(side_effect=error)) as video,
+    ):
+        for _ in range(2):
+            snapshot = await coordinator._async_update_data()
+            assert snapshot.camera_errors == {camera_device.key: type(error).__name__}
+    assert video.await_count == 2
+    assert coordinator._refused == {}
+
+
+async def test_a_refused_read_is_sent_again_once_what_it_reads_changes(
+    hass, tokens, door, camera_device
+):
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+    devices = {d.key: d for d in (door, camera_device)}
+    with (
+        patch.object(coordinator.client, "discover", AsyncMock(return_value=devices)),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(return_value={})),
+        patch.object(
+            coordinator.video, "details", AsyncMock(side_effect=AccessDenied("refused"))
+        ) as video,
+    ):
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+        assert video.await_count == 1
+        coordinator._camera_changed(camera_device.key)  # A command changed the camera.
+        await coordinator._async_update_data()
+        assert video.await_count == 2
+        coordinator._forget_access()  # A command was refused: roles may have changed.
+        await coordinator._async_update_data()
+        assert video.await_count == 3
+
+
 async def test_optional_auth_failure_still_requires_reauth(hass, tokens, door):
     coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
     with (
@@ -233,6 +393,41 @@ async def test_optional_auth_failure_still_requires_reauth(hass, tokens, door):
         pytest.raises(ConfigEntryAuthFailed),
     ):
         await coordinator._async_update_data()
+
+
+async def test_repeated_app_verification_refusals_ask_for_a_new_sign_in(hass, tokens, door):
+    """A renewal refused for app verification (401.122) needs a new sign-in, which can
+    supply a fresh App Check proof; a single refusal does not stop polling."""
+    coordinator = MyQCoordinator(hass, MockConfigEntry(domain=DOMAIN), Client(MagicMock(), tokens))
+
+    def refuse(**_):
+        raise ApplicationVerificationError()
+
+    discover = AsyncMock(side_effect=refuse)
+    with (
+        patch.object(coordinator.client, "discover", discover),
+        patch.object(coordinator.management, "account_access", AsyncMock(return_value=OWNER)),
+        patch.object(coordinator.garage, "read", AsyncMock(return_value={})),
+    ):
+        for _ in range(coordinator_module.VERIFICATION_REFUSALS_BEFORE_REAUTH - 1):
+            with pytest.raises(UpdateFailed):
+                await coordinator._async_update_data()
+        # A good poll in between starts the count again.
+        discover.side_effect = None
+        discover.return_value = {door.key: door}
+        await coordinator._async_update_data()
+        # One refusal, handed on by the token manager to the polls soon after it
+        # (RENEWAL_RETRY_SECONDS), is counted once.
+        discover.side_effect = ApplicationVerificationError()
+        for _ in range(coordinator_module.VERIFICATION_REFUSALS_BEFORE_REAUTH + 1):
+            with pytest.raises(UpdateFailed):
+                await coordinator._async_update_data()
+        discover.side_effect = refuse
+        for _ in range(coordinator_module.VERIFICATION_REFUSALS_BEFORE_REAUTH - 2):
+            with pytest.raises(UpdateFailed):
+                await coordinator._async_update_data()
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator._async_update_data()
 
 
 async def test_core_quota_propagates_retry_after(hass, tokens):

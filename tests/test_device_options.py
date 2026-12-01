@@ -10,6 +10,7 @@ from homeassistant.components.update import UpdateEntityFeature
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import Context
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from custom_components.myq.api import device_options
@@ -535,6 +536,56 @@ async def test_the_smart_secure_switch_turns_the_configuration_off(hass, entry):
     write.assert_awaited_once()
     assert write.call_args.args[1:] == ("cfg", False)
     assert "test-account" not in coordinator._smart_secure_cache
+
+
+async def test_the_smart_secure_switch_follows_its_first_trigger_camera(hass, entry):  # noqa: F811
+    """Its trigger cameras changed in the MyQ app: the switch moves to the new first one
+    instead of staying as a duplicate, then an orphan."""
+    driveway = voice_camera()
+    porch = Device.parse(
+        "test-account",
+        {
+            "serial_number": "CG-0001-CAM2",
+            "name": "Porch",
+            "device_type": "smartflcam1",
+            "device_family": "camera",
+            "state": {"online": True},
+        },
+    )
+    cameras = {**CAMERA_DETAILS, porch.key: voice_details()}
+    coordinator = await load(hass, entry, driveway, porch, cameras=cameras)
+
+    def show(*triggers):
+        configuration = replace(SECURE[0], triggers=triggers)
+        coordinator.async_set_updated_data(
+            Snapshot(
+                {driveway.key: driveway, porch.key: porch},
+                account_access={"test-account": OWNER},
+                smart_secure={"test-account": (configuration,)},
+            )
+        )
+
+    show(driveway.serial)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+
+    def switches():
+        return sorted(
+            item.entity_id
+            for item in er.async_entries_for_config_entry(
+                registry, coordinator.config_entry.entry_id
+            )
+            if "smart_secure" in item.unique_id
+        )
+
+    assert switches() == ["switch.driveway_smart_secure"]
+    show(driveway.serial, porch.serial)  # The porch camera sorts first now.
+    await hass.async_block_till_done()
+    assert switches() == ["switch.porch_smart_secure"]
+    assert hass.states.get("switch.porch_smart_secure").state == "on"
+    show(driveway.serial)  # And back.
+    await hass.async_block_till_done()
+    assert switches() == ["switch.driveway_smart_secure"]
 
 
 async def test_the_snooze_service_takes_the_apps_choices(hass, entry, hass_admin_user):  # noqa: F811

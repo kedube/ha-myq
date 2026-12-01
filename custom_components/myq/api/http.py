@@ -21,6 +21,7 @@ from .errors import (
     RateLimited,
     RequestUnauthorized,
     ServiceRefused,
+    ServiceTimeout,
 )
 from .native import browser_header, uses_native_profile
 
@@ -193,7 +194,7 @@ class Http:
         except aiohttp.ClientSSLError:
             raise CannotConnect("TLS negotiation failed with MyQ") from None
         except TimeoutError:
-            raise CannotConnect(
+            raise ServiceTimeout(
                 f"MyQ did not respond within the {timeout:g}-second network timeout"
             ) from None
         except aiohttp.ClientConnectorError as err:

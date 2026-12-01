@@ -10,18 +10,19 @@ from .api.live_controls import require_control
 from .api.models import section
 from .entity import MyQEntity
 
+# Each button's icon is in icons.json, under its action.
 _BUTTONS = (
-    ("left", "mdi:arrow-left", "ptz"),
-    ("right", "mdi:arrow-right", "ptz"),
-    ("up", "mdi:arrow-up", "ptz"),
-    ("down", "mdi:arrow-down", "ptz"),
-    ("zoom_in", "mdi:magnify-plus", "ptz"),
-    ("zoom_out", "mdi:magnify-minus", "ptz"),
-    ("stop", "mdi:stop", "ptz"),
-    ("siren_on", "mdi:alarm-light", "siren"),
-    ("siren_off", "mdi:alarm-light-off", "siren"),
-    ("talkback_on", "mdi:microphone", "talkback"),
-    ("talkback_off", "mdi:microphone-off", "talkback"),
+    ("left", "ptz"),
+    ("right", "ptz"),
+    ("up", "ptz"),
+    ("down", "ptz"),
+    ("zoom_in", "ptz"),
+    ("zoom_out", "ptz"),
+    ("stop", "ptz"),
+    ("siren_on", "siren"),
+    ("siren_off", "siren"),
+    ("talkback_on", "talkback"),
+    ("talkback_off", "talkback"),
 )
 _STOP_ACTIONS = {"stop", "siren_off", "talkback_off"}
 # The app sounds the siren and moves to saved positions without opening a view.
@@ -40,8 +41,8 @@ def camera_control_buttons(coordinator, device):
     if section(details, "cap", "spk").get("talkback") is True:
         supported.add("talkback")
     buttons = [
-        MyQCameraControl(coordinator, device, action, icon, feature)
-        for action, icon, feature in _BUTTONS
+        MyQCameraControl(coordinator, device, action, feature)
+        for action, feature in _BUTTONS
         if feature in supported
     ]
     if "ptz" in supported:
@@ -53,10 +54,10 @@ def camera_control_buttons(coordinator, device):
 
 
 class MyQCameraControl(MyQEntity, ButtonEntity):
-    def __init__(self, coordinator, device, action, icon, feature) -> None:
+    def __init__(self, coordinator, device, action, feature) -> None:
         super().__init__(coordinator, device, "camera_control_" + action)
         self.action, self.feature = action, feature
-        self._attr_translation_key, self._attr_icon = action, icon
+        self._attr_translation_key = action
 
     @property
     def available(self) -> bool:
@@ -153,8 +154,6 @@ async def _fresh_details(coordinator, device, *, stop: bool = False) -> dict:
 
 class MyQCameraPreset(MyQEntity, ButtonEntity):
     """Move a PTZ camera to one of its saved positions (set-ptz G)."""
-
-    _attr_icon = "mdi:crosshairs-gps"
 
     def __init__(self, coordinator, device, preset_id: int, name: str) -> None:
         super().__init__(coordinator, device, f"camera_preset_{preset_id}")

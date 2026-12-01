@@ -1,6 +1,6 @@
 /** Panel translations loaded from ./i18n/<language>.json with English as the fallback. */
 
-const AVAILABLE = ["cs", "da", "de", "en", "es", "fr", "it", "nl", "pl", "pt-BR", "ru", "sv", "zh-Hans"];
+const AVAILABLE = ["cs", "da", "de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "ru", "sv", "zh-Hans"];
 const cache = new Map();
 let strings = {};
 let fallback = {};

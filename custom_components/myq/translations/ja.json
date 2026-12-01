@@ -16,11 +16,18 @@
           "browser": "代わりにブラウザで MyQ のページにサインインします。メールアドレスとパスワードは不要で、送信されません。"
         }
       },
+      "mfa_method": {
+        "title": "MyQ の検証",
+        "description": "MyQ から確認コードを受け取る方法を選んでください。",
+        "data": {
+          "response": "確認方法"
+        }
+      },
       "mfa": {
         "title": "MyQ の検証",
-        "description": "{instruction}",
+        "description": "MyQ から届いた確認コードを入力してください。",
         "data": {
-          "response": "検証の応答"
+          "response": "確認コード"
         }
       },
       "browser": {

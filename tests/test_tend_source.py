@@ -8,7 +8,14 @@ import aiohttp
 import pytest
 
 from custom_components.myq.api import tend_source
-from custom_components.myq.api.errors import CannotConnect, CommandRejected, SignalingFailed
+from custom_components.myq.api.errors import (
+    AccessDenied,
+    CameraWakeFailed,
+    CannotConnect,
+    CommandRejected,
+    NoVideo,
+    SignalingFailed,
+)
 from custom_components.myq.api.live_audio import SILENCE
 from custom_components.myq.api.mpegts import PACKET_SIZE, opus_samples
 from custom_components.myq.api.tend_source import TendSource, _Reader, nal_units
@@ -53,6 +60,8 @@ class Camera:
         self.gate = None
         self.send = None
         self.audio = None
+        # Sent before the start returns, as a TC session's start ends with its first video.
+        self.first = None
 
     async def open(self, on_video, on_audio):
         if self.gate is not None:
@@ -61,6 +70,8 @@ class Camera:
             raise self.error
         self.send, self.audio = on_video, on_audio
         self.sessions.append(FakeSession())
+        if self.first is not None:
+            on_video(self.first)
         return self.sessions[-1]
 
     async def closed(self, session):
@@ -231,6 +242,59 @@ async def test_start_that_loses_the_camera_service_is_tried_again_at_once(source
     (failure,) = status["recent_start_failures"]
     assert failure["reason"] == reason and failure["retried"] and failure["seconds"] >= 0
     assert datetime.fromisoformat(failure["failed_at"]).tzinfo is not None
+
+
+async def test_start_whose_camera_sent_no_video_is_tried_again_at_once(source):
+    """A camera's first session sometimes gets no video at all, and the next one does."""
+    served, camera, http = source
+    original, attempts = camera.open, []
+
+    async def silent_first(on_video, on_audio):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise NoVideo("No video came within 30 seconds")
+        return await original(on_video, on_audio)
+
+    served._open_session = silent_first
+    camera.first = record(SPS, PPS, IDR)
+    async with http.get(await served.url()) as response:
+        assert response.status == 200
+        assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
+    status = served.status()
+    assert len(attempts) == 2 and status["last_error"] is None
+    assert status["start_failures"] == {"No video came within 30 seconds": 1}
+    assert camera.stopped == []
+
+
+async def test_a_reader_waiting_for_the_start_gets_the_cameras_first_keyframe(source, monkeypatch):
+    """The start ends with the camera's first video: the reader that asked for it begins
+    there, not at the camera's next keyframe."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "IDLE_SECONDS", 0.05)
+    camera.first = record(SPS, PPS, IDR)
+    async with http.get(await served.url()) as response:
+        assert response.status == 200
+        camera.send(record(SLICE))
+        expected = record(SPS, PPS, IDR) + record(SLICE)
+        assert await read_video(response, len(expected)) == expected
+    status = served.status()
+    assert status["readers_started"] == 1
+    # The session's own counts include what came with its start.
+    await until(lambda: served.status()["recent_sessions"])
+    (ended,) = served.status()["recent_sessions"]
+    assert (ended["records"], ended["keyframes"]) == (2, 1)
+
+
+async def test_a_start_whose_only_keyframe_came_with_it_is_playable(source, monkeypatch):
+    """The keyframe deadline counts the keyframe that ended the start."""
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "KEYFRAME_SECONDS", 0.05)
+    camera.first = record(SPS, PPS, IDR)
+    async with http.get(await served.url()) as response:
+        await read_video(response, len(record(SPS, PPS, IDR)))
+        await asyncio.sleep(0.15)
+        assert served.session is camera.sessions[0] and not camera.sessions[0].closed
+    assert camera.stopped == []
 
 
 async def test_start_is_tried_again_only_once(source):
@@ -632,66 +696,69 @@ async def test_a_start_under_way_says_how_long_it_has_run_and_how_far_it_got(sou
         assert served.status()["starting_for"] is None
 
 
-async def test_session_that_sends_no_video_is_replaced_while_its_reader_waits(source, monkeypatch):
-    """A camera's first session sometimes gets no video at all, and the next one does."""
+async def renewing(served, camera, http, monkeypatch, response):
+    """Stream, then have the camera stop: the reader waits for a renewal."""
+    monkeypatch.setattr(tend_source, "RENEW_AFTER_SECONDS", 0)
+    camera.send(record(SPS, PPS, IDR))
+    await read(response, PACKET_SIZE)
+    camera.sessions[0].ended.set_exception(CannotConnect("Tend camera stopped sending video"))
+
+
+async def test_a_renewal_that_cannot_start_ends_the_waiting_reader(source, monkeypatch):
     served, camera, http = source
-    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
+    camera.error = None
     async with http.get(await served.url()) as response:
-        await until(lambda: len(camera.sessions) == 2)
-        assert camera.sessions[0].closed and camera.released == [camera.sessions[0]]
-        assert served.readers == 1
-        camera.send(record(SPS, PPS, IDR))
-        assert await read_video(response, len(record(SPS, PPS, IDR))) == record(SPS, PPS, IDR)
-    status = served.status()
-    assert status["session_ends"] == {"The camera sent no video": 1}
-    assert status["recent_sessions"][0]["ended"] == "The camera sent no video"
-    # Not reported as a stop, and players are not held off.
-    assert camera.stopped == [] and served.last_error is None
-
-
-async def test_a_replacement_that_sends_no_video_either_is_not_replaced_again(source, monkeypatch):
-    served, camera, http = source
-    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
-    monkeypatch.setattr(tend_source, "KEYFRAME_SECONDS", 0.2)
-    url = await served.url()
-    async with http.get(url) as response:
-        async with asyncio.timeout(2):
-            assert await response.content.read() == b""
-    assert len(camera.sessions) == 2
-    assert served.status()["session_ends"] == {
-        "The camera sent no video": 1,
-        "The camera sent no playable keyframe": 1,
-    }
-    assert camera.stopped == ["The camera sent no playable keyframe"]
-    # A later session may be replaced again.
-    served._retry_at = 0
-    async with http.get(url):
-        await until(lambda: len(camera.sessions) == 4)
-
-
-async def test_a_replacement_that_cannot_start_ends_the_waiting_reader(source, monkeypatch):
-    served, camera, http = source
-    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
-    async with http.get(await served.url()) as response:
+        camera.error = None
         await until(lambda: len(camera.sessions) == 1)
+        gate = camera.gate = asyncio.Event()
+        await renewing(served, camera, http, monkeypatch, response)
         camera.error = CannotConnect("Tend legacy video failed or timed out")
+        gate.set()
         async with asyncio.timeout(2):
-            assert await response.content.read() == b""
+            await response.content.read()
     assert served.last_error == "Tend legacy video failed or timed out"
     assert served.session is None and served.readers == 0
 
 
-async def test_stop_ends_a_replacement_in_flight(source, monkeypatch):
+async def test_stop_ends_a_renewal_in_flight(source, monkeypatch):
     served, camera, http = source
-    monkeypatch.setattr(tend_source, "FIRST_VIDEO_SECONDS", 0.05)
     async with http.get(await served.url()) as response:
         await until(lambda: len(camera.sessions) == 1)
-        camera.gate = asyncio.Event()  # The replacement waits on the camera.
+        camera.gate = asyncio.Event()  # The renewal waits on the camera.
+        await renewing(served, camera, http, monkeypatch, response)
         await until(lambda: camera.sessions[0].closed)
         await served.stop()
         async with asyncio.timeout(2):
-            assert await response.content.read() == b""
+            await response.content.read()
     assert len(camera.sessions) == 1 and served.session is None
+
+
+@pytest.mark.parametrize(
+    ("error", "renewed"),
+    [
+        (SignalingFailed("Tend camera signaling disconnected"), True),
+        (CannotConnect("Tend video channel disconnected"), True),
+        (CannotConnect("Tend camera video arrived but could not be read"), True),
+        (AccessDenied("Tend camera connection was denied or ended"), False),
+        (CameraWakeFailed("The camera could not be woken"), False),
+    ],
+)
+async def test_a_session_lost_after_streaming_is_renewed_but_a_refused_one_ends(
+    source, monkeypatch, error, renewed
+):
+    served, camera, http = source
+    monkeypatch.setattr(tend_source, "RENEW_AFTER_SECONDS", 0)
+    async with http.get(await served.url()) as response:
+        camera.send(record(SPS, PPS, IDR))
+        await read(response, PACKET_SIZE)
+        camera.sessions[0].ended.set_exception(error)
+        if renewed:
+            await until(lambda: len(camera.sessions) == 2 and served.session is camera.sessions[1])
+            assert served.readers == 1 and camera.stopped == [] and served.last_error is None
+        else:
+            async with asyncio.timeout(2):
+                await response.content.read()
+            assert camera.stopped == [str(error)] and len(camera.sessions) == 1
 
 
 def test_every_parameter_set_in_use_leads_each_keyframe():

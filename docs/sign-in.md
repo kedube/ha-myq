@@ -149,6 +149,9 @@ reconnecting, sign in to the same MyQ account.
 - You are asked to sign in again only when MyQ ends the session, as the app
   would sign you out. Home Assistant then shows a **Reconnect MyQ** notice. You
   must sign in to the same MyQ account.
+- If MyQ refuses three session renewals in a row for app verification
+  (401.122), Home Assistant also shows **Reconnect MyQ**: signing in again gets
+  a fresh App Check proof. A single refusal is retried on a later poll.
 - Other renewal failures keep the session: devices are unavailable until a
   later poll renews it.
 

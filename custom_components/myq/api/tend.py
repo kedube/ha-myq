@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import socket
 import ssl
 import struct
 import uuid
@@ -28,6 +29,13 @@ WAKEUP_ANSWER_TIMEOUT = 30
 LOGIN_TIMEOUT = 15
 MAX_LOGIN_FRAMES = 5
 KEEPALIVE_INTERVAL = 35
+# A connection whose far end went away without a reset (a router restart, an internet
+# failover) is ended by the operating system: idle, after unanswered TCP keepalives,
+# and otherwise once a write (the keepalive above) stays unacknowledged this long.
+TCP_KEEPALIVE_IDLE = 60
+TCP_KEEPALIVE_INTERVAL = 10
+TCP_KEEPALIVE_COUNT = 3
+TCP_USER_TIMEOUT_MS = 60_000
 MAX_NAKS = 10  # ConnectionManager.run: "more than 10 consecutive NAKs"
 MAX_FRAME_DATA = 1_024_000
 SERVICE = 121  # The header's service field; Tend's video and audio channels use 122.
@@ -300,6 +308,27 @@ def _messages(response: Frame) -> list[str]:
     return [_text(response.data)] if response.data else []
 
 
+def _end_when_silent(writer: asyncio.StreamWriter) -> None:
+    """Have the system end the connection if its far end stops answering."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    options = (
+        ("TCP_KEEPIDLE", TCP_KEEPALIVE_IDLE),  # Linux
+        ("TCP_KEEPALIVE", TCP_KEEPALIVE_IDLE),  # macOS
+        ("TCP_KEEPINTVL", TCP_KEEPALIVE_INTERVAL),
+        ("TCP_KEEPCNT", TCP_KEEPALIVE_COUNT),
+        ("TCP_USER_TIMEOUT", TCP_USER_TIMEOUT_MS),  # Linux
+    )
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in options:
+            if (option := getattr(socket, name, None)) is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+    except OSError:
+        pass  # Not every system offers every option; the connection works without.
+
+
 class TendSession:
     """One viewer's authenticated signaling session, with no command replay."""
 
@@ -412,19 +441,20 @@ class TendSession:
             raise CommandRejected("Unsupported native camera command")
         if not self.connected:
             raise CommandRejected("The camera command connection is not open")
-        data = "|".join([command, self._user_alias, *actions[0], ""]).encode("utf-8")
+        text = "|".join([command, self._user_alias, *actions[0], ""])
         try:
             async with asyncio.timeout(HANDSHAKE_TIMEOUT):
-                await self._send(
-                    411,
-                    options=properties(
-                        {"CX_DSTID": _alias(device_alias), "CorrelationID": str(uuid.uuid4())}
-                    ),
-                    data=data,
-                )
+                await self._send_native(_alias(device_alias), text)
         except (OSError, TimeoutError):
             self._fail(CannotConnect("Camera command outcome is unknown; it was not retried"))
             raise CannotConnect("Camera command outcome is unknown; it was not retried") from None
+
+    async def _send_native(self, device_alias: str, text: str) -> None:
+        await self._send(
+            411,
+            options=properties({"CX_DSTID": device_alias, "CorrelationID": str(uuid.uuid4())}),
+            data=text.encode("utf-8"),
+        )
 
     async def _connect(self, host: str, port: int) -> None:
         context = await _client_tls_context()
@@ -440,6 +470,7 @@ class TendSession:
             server_hostname=HOST,
             ssl_handshake_timeout=LOGIN_TIMEOUT,
         )
+        _end_when_silent(self._writer)
 
     async def _send(self, action: int, *, options: bytes = b"", data: bytes = b"") -> None:
         async with self._write_lock:
