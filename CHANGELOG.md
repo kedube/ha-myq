@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.49] - 2026-12-01
+
 ### Added
 
 - Czech, Danish, Russian and Swedish translations for the integration, and
