@@ -75,6 +75,9 @@ jobs:
       - run: python scripts/check_requirements.py "$HA_VERSION"
         env:
           HA_VERSION: ${{ matrix.version }}
+          # Its downloads from GitHub carry it, as GitHub limits those without one by
+          # address, which runners share. It has no permissions (permissions: {}).
+          GITHUB_TOKEN: ${{ github.token }}
 
   current-ha:
     name: Full tests on current Home Assistant

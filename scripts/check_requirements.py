@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -60,6 +61,10 @@ RECENT_RELEASES = 5  # How far back to look for a release with fixtures and an i
 RETRY_DELAYS = (5, 15, 30)
 RETRY_STATUSES = frozenset({408, 429})  # The client errors that a retry can clear.
 MAX_RETRY_AFTER = 60  # Seconds; a longer Retry-After is cut to this.
+# Downloads from this host carry the workflow's token: GitHub limits those without one
+# by address, which its runners share, and answers 429 for hours at busy times.
+GITHUB_FILES = "raw.githubusercontent.com"
+TOKEN_REFUSED = frozenset({401, 403, 404})  # How GitHub answers a token it won't take.
 
 
 def _read(request: urllib.request.Request) -> bytes:
@@ -77,16 +82,29 @@ def _wait(err: urllib.error.URLError, delay: int) -> float:
 
 
 def fetch(url: str, *, method: str = "GET", headers: dict[str, str] | None = None) -> bytes:
-    """Request `url`, retrying on network errors, server errors and rate limits."""
+    """Request `url`, retrying on network errors, server errors and rate limits.
+
+    A download from GitHub's file host carries the token in GITHUB_TOKEN, when there is
+    one, but not on to another host a redirect leads to. If GitHub refuses the token, the
+    download is sent again without it.
+    """
     request = urllib.request.Request(
         url,
         method=method,
         headers={"User-Agent": "ha-myq-requirements-check", **(headers or {})},
     )
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    signed = bool(token) and urllib.parse.urlsplit(url).hostname == GITHUB_FILES
+    if signed:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     for delay in RETRY_DELAYS:
         try:
             return _read(request)
         except urllib.error.URLError as err:
+            if signed and isinstance(err, urllib.error.HTTPError) and err.code in TOKEN_REFUSED:
+                request.remove_header("Authorization")
+                signed = False
+                continue
             # A missing page (a version that was never released) won't appear on a retry.
             if (
                 isinstance(err, urllib.error.HTTPError)

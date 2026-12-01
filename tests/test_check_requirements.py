@@ -364,6 +364,43 @@ def test_fetch_does_not_retry_a_missing_page(monkeypatch):
     assert waits == []
 
 
+def test_github_downloads_carry_the_workflow_token_and_nothing_else_does(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-token")
+    sent: list[object] = []
+
+    def read(request):
+        sent.append(request)
+        return b"ok"
+
+    monkeypatch.setattr(check_requirements, "_read", read)
+    check_requirements.fetch(check_requirements.CONSTRAINTS.format("2026.11.3"))
+    check_requirements.fetch("https://pypi.org/pypi/homeassistant/json")
+    github, pypi = sent
+    assert github.get_header("Authorization") == "Bearer synthetic-token"
+    # Not carried on to another host a redirect leads to.
+    assert "Authorization" in github.unredirected_hdrs and "Authorization" not in github.headers
+    assert pypi.get_header("Authorization") is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refused_token_is_dropped_and_the_download_sent_again(monkeypatch, status):
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic-token")
+    signed: list[bool] = []
+    waits: list[float] = []
+
+    def read(request):
+        signed.append(request.has_header("Authorization"))
+        if len(signed) == 1:
+            raise _http_error(status)
+        return b"constraints"
+
+    monkeypatch.setattr(check_requirements, "_read", read)
+    monkeypatch.setattr(check_requirements.time, "sleep", waits.append)
+    url = check_requirements.CONSTRAINTS.format("2026.11.3")
+    assert check_requirements.fetch(url) == b"constraints"
+    assert signed == [True, False] and waits == []
+
+
 def test_a_version_that_could_not_be_read_names_the_address(capsys):
     error = _http_error(429)
     assert not check_requirements.report("2026.2.0", ["aiortc"], "p", error, annotate=False)
